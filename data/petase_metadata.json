@@ -1,0 +1,32 @@
+{
+  "enzyme_name": "PETase",
+  "organism": "Ideonella sakaiensis",
+  "pdb_id": "5XJH",
+  "chain_id": "A",
+  "active_site_residues": [
+    {
+      "name": "SER",
+      "number": 160,
+      "label": "Ser160",
+      "role": "catalytic nucleophile"
+    },
+    {
+      "name": "ASP",
+      "number": 206,
+      "label": "Asp206",
+      "role": "catalytic acid/base support"
+    },
+    {
+      "name": "HIS",
+      "number": 237,
+      "label": "His237",
+      "role": "catalytic histidine"
+    }
+  ],
+  "design_goal": "Improve thermostability while preserving catalytic activity",
+  "limitations": [
+    "Candidate regions are not experimentally validated mutation recommendations.",
+    "This demo does not calculate binding affinity or true enzyme kinetics.",
+    "Further validation with AlphaFold/ColabFold, FoldX/Rosetta, docking, and wet-lab experiments is required."
+  ]
+}

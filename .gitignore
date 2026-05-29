@@ -1,0 +1,31 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local environment and secrets
+.env
+.streamlit/secrets.toml
+.venv/
+env/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*.zip
+*.docx
+~$*
+.DS_Store
+Thumbs.db
+
+# Runtime logs and local-only demo scratch outputs
+outputs/*.log
+outputs/*.err
+outputs/report_writer_demo/
+
+# Large local-only scientific files, if added later
+*.dcd
+*.xtc
+*.trr
+*.pse

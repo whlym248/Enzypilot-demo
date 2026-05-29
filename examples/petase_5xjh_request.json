@@ -1,0 +1,6 @@
+{
+  "enzyme_name": "PETase from Ideonella sakaiensis",
+  "pdb_id": "5XJH",
+  "goal": "Improve thermostability while preserving catalytic activity.",
+  "protected_residues": ["Ser160", "Asp206", "His237"]
+}

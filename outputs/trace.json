@@ -1,0 +1,87 @@
+{
+  "input_goal": "Improve thermostability while preserving catalytic activity",
+  "metadata_used": {
+    "enzyme_name": "PETase",
+    "organism": "Ideonella sakaiensis",
+    "pdb_id": "5XJH",
+    "chain_id": "A",
+    "active_site_residues": [
+      {
+        "name": "SER",
+        "number": 160,
+        "label": "Ser160",
+        "role": "catalytic nucleophile"
+      },
+      {
+        "name": "ASP",
+        "number": 206,
+        "label": "Asp206",
+        "role": "catalytic acid/base support"
+      },
+      {
+        "name": "HIS",
+        "number": 237,
+        "label": "His237",
+        "role": "catalytic histidine"
+      }
+    ],
+    "design_goal": "Improve thermostability while preserving catalytic activity",
+    "limitations": [
+      "Candidate regions are not experimentally validated mutation recommendations.",
+      "This demo does not calculate binding affinity or true enzyme kinetics.",
+      "Further validation with AlphaFold/ColabFold, FoldX/Rosetta, docking, and wet-lab experiments is required."
+    ]
+  },
+  "active_site_residues": [
+    {
+      "name": "SER",
+      "number": 160,
+      "label": "Ser160",
+      "role": "catalytic nucleophile"
+    },
+    {
+      "name": "ASP",
+      "number": 206,
+      "label": "Asp206",
+      "role": "catalytic acid/base support"
+    },
+    {
+      "name": "HIS",
+      "number": 237,
+      "label": "His237",
+      "role": "catalytic histidine"
+    }
+  ],
+  "thresholds_used": {
+    "objective": "thermostability",
+    "protect_radius": 8.0,
+    "caution_radius": 14.0,
+    "max_candidates": 12,
+    "distance_method": "minimum CA-to-CA distance to active-site residues"
+  },
+  "number_of_candidates_generated": 12,
+  "candidate_residue_labels": [
+    "SER141",
+    "SER142",
+    "THR140",
+    "ASN37",
+    "ASN73",
+    "GLU292",
+    "TYR146",
+    "SER31",
+    "SER143",
+    "MET33",
+    "ALA74",
+    "THR72"
+  ],
+  "warnings": [
+    "Candidate regions are hypotheses for further validation only.",
+    "This trace does not contain experimentally validated enzyme designs.",
+    "No claim is made about improved thermostability or activity."
+  ],
+  "limitations": [
+    "Candidate regions are not experimentally validated mutation recommendations.",
+    "This demo does not calculate binding affinity or true enzyme kinetics.",
+    "Further validation with AlphaFold/ColabFold, FoldX/Rosetta, docking, and wet-lab experiments is required."
+  ]
+}

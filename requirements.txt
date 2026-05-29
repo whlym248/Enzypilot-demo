@@ -1,0 +1,7 @@
+streamlit
+biopython
+pandas
+requests
+python-dotenv
+openai
+pytest
