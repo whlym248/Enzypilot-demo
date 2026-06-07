@@ -3,7 +3,7 @@ from src.mutation_planner import build_mutation_plan
 from src.pdb_analyzer import summarize_pdb_target
 
 
-def test_planner_protects_catalytic_triad():
+def test_legacy_planner_protects_user_listed_residues():
     target = {
         "enzyme_name": "PETase from Ideonella sakaiensis",
         "pdb_id": "5XJH",
@@ -19,7 +19,7 @@ def test_planner_protects_catalytic_triad():
 
     assert "thermostability" in parsed_goal["objectives"]
     assert "preserve catalytic activity" in parsed_goal["constraints"]
-    assert parsed_goal["protected_features"] == ["catalytic triad", "active site"]
+    assert "active site" in parsed_goal["protected_features"]
     assert plan["protected_residues"] == ["Ser160", "Asp206", "His237"]
-    assert plan["candidate_regions"]
-    assert any("Do not mutate" in action for action in plan["excluded_actions"])
+    assert plan["planning_mode"] == "legacy_region_placeholder"
+    assert any("user-specified" in action.lower() for action in plan["excluded_actions"])

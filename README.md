@@ -1,125 +1,241 @@
-# EnzyPilot: Traceable Enzyme Redesign Planning Agent
+# EnzyPilot-DeNovo: Interpretable Enzyme Mutation Planning + De Novo Protocol Generator
 
-A lightweight AI4S workflow demo that turns an enzyme redesign goal into structural constraints, candidate mutation regions, risk analysis, and validation plan.
+EnzyPilot is a small AI-for-Science / AI Drug Discovery (AIDD) portfolio
+demo. It runs locally, does NOT call a hosted model, and ships two
+deterministic modes:
 
-## Motivation
+- `enzypilot run` — interpretable per-residue mutation planning over a PDB chain.
+- `enzypilot run-denovo` — reproducible **dry-run** protocol generator for motif-scaffold de novo design (RFdiffusion- and ProteinMPNN-style configs and command plans).
 
-Enzyme redesign requires connecting natural-language goals, protein structure, active-site constraints, and validation tools. EnzyPilot demonstrates a small, traceable workflow for that handoff: from a user goal to protected residues, residue-distance analysis, cautious candidate regions, and exportable review artifacts.
+> **EnzyPilot is a planning + protocol-generation demo, not a validated enzyme design platform or a trained protein-design model.**
+> All outputs are heuristic plans for further structural, computational, and experimental validation.
 
-The demo case is PETase from *Ideonella sakaiensis* (`5XJH`), with the goal of exploring thermostability-oriented redesign while preserving catalytic activity.
+## What's new in 2.0 / DeNovo
 
-## What This Demo Does
+- `python -m enzypilot` CLI with two subcommands (`run`, `run-denovo`).
+- Any local PDB or 4-letter PDB ID for mutation mode (auto-downloaded + cached).
+- Four mutation objectives: `thermostability`, `activity_preservation`, `solubility`, `general`.
+- Interpretable per-residue features and an objective-weighted candidate score.
+- Per-run `limitations.md` artefact.
+- New `enzypilot/denovo/` package: RFdiffusion / ProteinMPNN / Validation adapters.
+- Dry-run de novo mode generates `denovo_protocol.md`, `rfdiffusion_config.yaml`, `proteinmpnn_plan.json`, `validation_plan.md`, `trace.json`, `limitations.md`.
+- Adapters detect external tools via `shutil.which`; they **refuse** to claim a step was executed when the tool is absent. They also refuse to claim execution in dry-run mode even when the tool is present (locked by a regression test).
+- Active-site residue numbers are validated against the PDB — missing numbers raise `ValueError` instead of silently misaligning.
+- Test count grew from 8 → ~80.
+- New `SCIENTIFIC_LIMITATIONS.md` and `FUTURE_RESEARCH.md`.
 
-- Parses a user redesign goal into structured objectives and constraints.
-- Loads the PETase PDB structure.
-- Protects active-site residues from mutation suggestions.
-- Computes each residue's CA-distance to the active site.
-- Suggests candidate mutation regions for further validation.
-- Generates CSV, Markdown, and JSON trace outputs.
+## Architecture (data flow)
 
-## What This Demo Does Not Do
+```
+                ┌────────────────┐
+                │  PDB / PDB-ID  │
+                └───────┬────────┘
+                        │
+                ┌───────▼────────┐
+                │ residue parse  │  enzypilot/residue_input.py
+                └───────┬────────┘
+                        │
+                ┌───────▼────────┐
+                │ Biopython load │  src/pdb_analyzer.py
+                │ + CA distance  │
+                └───────┬────────┘
+                        │
+              ┌─────────▼─────────┐
+              │   feature engine  │  enzypilot/scoring.py
+              │  (5 interpretable │   distance / exposure / safety /
+              │     features)     │   residue_class / distance_score
+              └─────────┬─────────┘
+                        │
+                  ┌─────▼─────┐
+                  │ objective │  enzypilot/objectives.py
+                  │  profile  │
+                  └─────┬─────┘
+                        │
+        ┌───────────────▼───────────────┐
+        │   filter + candidate score    │   enzypilot/pipeline.py
+        │   (active-site, protect       │
+        │    radius, GLY/PRO/CYS)       │
+        └───────────────┬───────────────┘
+                        │
+   ┌────────────────────▼──────────────────────┐
+   │ candidate_mutations.csv / design_report.md │
+   │ trace.json / limitations.md                │
+   └────────────────────────────────────────────┘
+```
 
-- Does not experimentally validate mutations.
-- Does not predict true catalytic activity.
-- Does not replace RFdiffusion, Rosetta, FoldX, docking, or wet-lab experiments.
-- Does not claim final enzyme designs.
+De novo mode runs an analogous pipeline that ends in YAML / JSON / Markdown plans:
 
-Candidate residues are hypotheses for review and validation only.
+```
+motif PDB + motif residues  →  contig string + ProteinMPNN-fixed positions
+                            →  RFdiffusion-style YAML
+                            →  ProteinMPNN-style JSON plan
+                            →  validation_plan.md (ColabFold/FoldX/Rosetta…)
+                            →  denovo_protocol.md (planned commands; nothing executed)
+                            →  trace.json + limitations.md
+```
+
+## How the scoring works (mutation mode)
+
+```
+candidate_score  =  w_d · distance_score
+                  +  w_e · exposure_score
+                  +  w_s · safety_score
+```
+
+| Objective                | w_d  | w_e  | w_s  | protect Å | caution Å |
+| ------------------------ | ---- | ---- | ---- | --------- | --------- |
+| thermostability          | 0.35 | 0.40 | 0.25 | 8.0       | 14.0      |
+| activity_preservation    | 0.60 | 0.20 | 0.20 | 10.0      | 16.0      |
+| solubility               | 0.20 | 0.60 | 0.20 | 8.0       | 14.0      |
+| general                  | 0.40 | 0.30 | 0.30 | 8.0       | 14.0      |
+
+Per-feature notes:
+
+- `distance_score` — CA-min distance to user-listed active-site residues, normalised to a 20 Å scale. **Saturates** at 20 Å.
+- `exposure_score` — `1 − neighbor_count / max(neighbor_count_in_this_chain)`. Per-chain CA-density inverse; **not** SASA; not comparable across runs.
+- `safety_score` — `0` for GLY/PRO/CYS, `1` otherwise. (See limitations: this is asymmetric — strategies that *introduce* PRO/CYS are out of scope.)
+
+Filters before ranking:
+
+1. Active-site residues (user-listed) → `protected`.
+2. Within `protect_radius` of active site → `high`, excluded.
+3. Within `caution_radius` of active site → `medium`, excluded.
+4. GLY / PRO / CYS positions → excluded.
+5. Remaining residues are ranked by `candidate_score` and truncated to `--max-candidates`.
 
 ## Quickstart
 
-From Windows PowerShell or Anaconda Prompt:
-
-```powershell
+```bash
 conda create -n enzypilot python=3.11 -y
 conda activate enzypilot
 pip install -r requirements.txt
-python -m src.utils
-streamlit run app.py
+pytest   # all tests should pass
 ```
 
-`python -m src.utils` downloads `data/5xjh.pdb` from RCSB if it is not already present.
+### Mutation mode (PETase / thermostability)
 
-To run tests:
-
-```powershell
-pytest
+```bash
+python -m enzypilot run \
+    --pdb data/5xjh.pdb \
+    --active-site SER160,ASP206,HIS237 \
+    --objective thermostability \
+    --enzyme-name PETase \
+    --goal-text "Improve thermostability while preserving catalytic activity" \
+    --out-dir outputs/demo_thermostability
 ```
 
-For submission and review notes, see `SUBMISSION_CHECKLIST.md`, `DEMO_WALKTHROUGH.md`, and `REVIEWER_GUIDE.md`.
+Or fetch a structure directly by PDB ID:
 
-## Reproducibility Notes
-
-- Recommended runtime: Python 3.11 in a conda environment.
-- The deterministic workflow does not require an LLM API key.
-- The PETase case metadata is stored in `data/petase_metadata.json`.
-- The PDB input is `data/5xjh.pdb`; if the file already exists, the downloader reuses it.
-- Candidate selection uses fixed thresholds in `app.py`: 8.0 A protected radius, 14.0 A caution radius, and 12 maximum candidates.
-- The JSON trace records the input goal, metadata, active-site residues, thresholds, candidate labels, warnings, and limitations.
-
-## Example Input and Output
-
-Example input goal:
-
-```text
-Improve thermostability while preserving catalytic activity
+```bash
+python -m enzypilot run --pdb 5XJH --active-site SER160,ASP206,HIS237 --objective thermostability
 ```
 
-Protected catalytic triad:
+### De novo mode (dry-run, never invokes external tools)
 
-```text
-Ser160, Asp206, His237
+```bash
+python -m enzypilot run-denovo \
+    --motif-pdb data/5xjh.pdb \
+    --motif-residues SER160,ASP206,HIS237 \
+    --objective enzyme_scaffold \
+    --num-designs 8 \
+    --scaffold-length 120-180 \
+    --dry-run \
+    --enzyme-name PETase \
+    --out-dir outputs/denovo_petase_motif
 ```
 
-Example output artifacts:
+## Example outputs
 
-- `outputs/candidate_mutations.csv`: candidate regions with distance, risk level, rationale, and validation flag.
-- `outputs/design_report.md`: cautious redesign planning report.
-- `outputs/trace.json`: structured trace of inputs, metadata, thresholds, candidate labels, warnings, and limitations.
+### Mutation mode — top of `outputs/demo_thermostability/candidate_mutations.csv`
 
-The app describes outputs as candidate regions for further validation, not validated mutations.
+_These are heuristic rankings of where to look first, not predictions of stability or activity._
 
-## Project Structure
+| residue | distance Å | exposure | candidate_score | risk  |
+| ------- | ---------- | -------- | --------------- | ----- |
+| ASN277  | 21.66      | 0.77     | 0.91            | lower |
+| SER142  | 34.87      | 0.74     | 0.90            | lower |
+| ASN37   | 32.60      | 0.74     | 0.90            | lower |
+| GLU292  | 31.78      | 0.74     | 0.90            | lower |
+
+Catalytic triad SER160 / ASP206 / HIS237 is excluded.
+
+### De novo mode — `outputs/denovo_petase_motif/`
+
+```
+denovo_protocol.md       # planned commands + tool detection status
+rfdiffusion_config.yaml  # planning artefact, NOT a validated config
+proteinmpnn_plan.json    # planning artefact, NOT a validated plan
+validation_plan.md       # ColabFold / FoldX / Rosetta / wet-lab checklist
+trace.json               # full structured trace
+limitations.md           # explicit "no tool was run" framing
+```
+
+## CLI options (summary)
+
+`run`: `--pdb`, `--active-site`, `--objective`, `--chain`, `--enzyme-name`, `--goal-text`, `--protect-radius`, `--caution-radius`, `--max-candidates`, `--out-dir`, `--data-dir`.
+
+`run-denovo`: `--motif-pdb`, `--motif-residues`, `--objective` (`enzyme_scaffold` / `binder_scaffold` / `stable_scaffold` / `general`), `--chain`, `--enzyme-name`, `--scaffold-length`, `--num-designs`, `--num-seq-per-backbone`, `--flank-residues`, `--temperature`, `--dry-run`, `--out-dir`.
+
+## When NOT to use this
+
+- When you need a real ΔΔG, Tm, KD, or kcat estimate.
+- For multi-domain enzymes where a single chain misses critical interfaces.
+- For ligand-pose-critical work without an explicit ligand handling step.
+- For backbone redesign decisions (use RFdiffusion proper).
+- For any deliverable that will be presented as a scientific or engineering claim without independent computational and wet-lab validation.
+
+## Scientific limitations (read this)
+
+See `SCIENTIFIC_LIMITATIONS.md` for the full statement. In short:
+
+- EnzyPilot does **not** estimate ΔΔG, Tm, kcat, Km, KD, expression, or solubility.
+- `exposure_score` is **not** SASA; it is per-chain CA density.
+- `distance_score` saturates at 20 Å.
+- Active-site protection covers only the residues you list. Substrate-binding pocket, lid loops, allosteric residues, and oligomeric interfaces must be added explicitly.
+- The pipeline filters GLY/PRO/CYS out as candidate *positions*; engineering strategies that *introduce* PRO/CYS are out of scope.
+- PDB / UniProt / literature numbering can differ. Verify your numbers.
+- De novo mode does NOT execute RFdiffusion or ProteinMPNN. Detecting an executable on PATH is not a guarantee that the install is functional.
+
+## Project layout
 
 ```text
 Enzypilot-demo/
-|-- app.py
-|-- README.md
-|-- requirements.txt
-|-- .env.example
-|-- PROJECT_SPEC.md
-|-- data/
-|   |-- petase_metadata.json
-|   `-- 5xjh.pdb
-|-- src/
-|   |-- goal_parser.py
-|   |-- pdb_analyzer.py
-|   |-- mutation_planner.py
-|   |-- report_writer.py
-|   |-- llm_client.py
-|   `-- utils.py
-|-- outputs/
-|-- tests/
-`-- examples/
+├── enzypilot/
+│   ├── __init__.py, __main__.py, cli.py, pipeline.py
+│   ├── residue_input.py, objectives.py, scoring.py, reports.py
+│   └── denovo/
+│       ├── __init__.py
+│       ├── protocol.py     # end-to-end de novo orchestration
+│       ├── adapters.py     # RFdiffusion / ProteinMPNN / Validation adapters
+│       ├── configs.py      # YAML / JSON config + contig builders
+│       └── validation.py   # de novo limitations text
+├── src/                    # shared utilities + legacy core (used by app.py and the goal parser)
+├── app.py                  # legacy Streamlit walkthrough (mutation mode only)
+├── data/                   # sample PDB and metadata
+├── outputs/                # run artefacts (demo runs committed)
+├── tests/                  # pytest suite (79 tests)
+├── examples/
+├── DEVELOPMENT_LOG.md
+├── REVIEWER_GUIDE.md
+├── SCIENTIFIC_LIMITATIONS.md
+├── FUTURE_RESEARCH.md
+└── README.md
 ```
 
-## Scientific Assumptions
+## About this project
 
-- Uses CA-distance to the active site as a simple structural approximation.
-- Uses PETase `5XJH` as the demonstration structure.
-- Protects the PETase catalytic triad: Ser160, Asp206, His237.
-- Treats residues near the active site as higher risk for catalytic disruption.
-- Treats farther residues as candidate regions only, not final mutation recommendations.
+EnzyPilot is written by a first-year pharmacy / life-science student
+working toward AIDD and Protein-AI. The portfolio skill being
+demonstrated is deliberately narrow:
 
-## Future Work
+- Build a deterministic, interpretable pipeline.
+- Be honest about limitations rather than overclaiming.
+- Cover the work with tests (79).
+- Document the architecture and the scientific caveats together.
+- Ship a CLI with a dry-run mode that refuses to fake external-tool calls.
 
-- Add FoldX/Rosetta stability scoring.
-- Add ColabFold mutant structure prediction.
-- Add docking-based substrate-binding risk checks.
-- Extend beyond PETase to other enzyme targets.
+## Roadmap
 
-## Limitations
-
-EnzyPilot is a planning demo, not a validated enzyme design platform. It does not estimate true enzyme kinetics, substrate binding, expression, solubility, or experimental thermostability. The current distance model is intentionally simple and should be used only to make the workflow traceable.
-
-Any candidate region produced by this demo requires expert structural review, computational follow-up, and wet-lab validation before making scientific or engineering claims.
+See `FUTURE_RESEARCH.md` for the staged plan from "planning workflow" to
+"calibrated benchmark" to "real adapter execution". Nothing in that
+roadmap has been done — it is aspirational.

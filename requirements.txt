@@ -3,5 +3,4 @@ biopython
 pandas
 requests
 python-dotenv
-openai
 pytest
