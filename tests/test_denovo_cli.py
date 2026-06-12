@@ -155,6 +155,20 @@ def test_denovo_rejects_empty_motif_residues(tmp_path):
         )
 
 
+def test_denovo_rejects_missing_or_mismatched_motif_before_output(tmp_path):
+    for motif in ("SER999", "ALA160"):
+        out_dir = tmp_path / motif
+        with pytest.raises(ValueError):
+            run_denovo(
+                DenovoConfig(
+                    motif_pdb=str(DEMO_PDB),
+                    motif_residues=motif,
+                    out_dir=str(out_dir),
+                )
+            )
+        assert not out_dir.exists()
+
+
 def test_denovo_cli_smoke(tmp_path, capsys):
     out_dir = tmp_path / "denovo_cli"
     exit_code = main(

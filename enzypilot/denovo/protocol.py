@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from ..residue_input import parse_residue_list
+from ..structure import validate_residue_references
+from src.pdb_analyzer import load_structure
 from .adapters import (
     AdapterPlan,
     ProteinMPNNAdapter,
@@ -117,7 +119,7 @@ def _build_protocol_markdown(
         "",
         f"- Tool: `{rfd_plan.status.executable or 'run_inference.py'}` — {rfd_state}",
         f"- Config file: `{rfd_plan.config_path}`",
-        f"- Planned command:",
+        "- Planned command:",
         "",
         "  ```bash",
         f"  {rfd_command}",
@@ -130,7 +132,7 @@ def _build_protocol_markdown(
         "",
         f"- Tool: `{mpnn_plan.status.executable or 'protein_mpnn_run.py'}` — {mpnn_state}",
         f"- Plan file: `{mpnn_plan.config_path}`",
-        f"- Planned command:",
+        "- Planned command:",
         "",
         "  ```bash",
         f"  {mpnn_command}",
@@ -186,6 +188,21 @@ def run_denovo(config: DenovoConfig) -> DenovoResult:
             "No motif residues parsed from --motif-residues input."
         )
     scaffold_range = ScaffoldLengthRange.from_string(config.scaffold_length)
+    structure = load_structure(motif_pdb_path)
+    _, resolved_motif = validate_residue_references(
+        structure=structure,
+        chain_id=config.chain,
+        requested=motif_residues,
+    )
+    motif_residues = [
+        {
+            "name": item.name,
+            "number": item.number,
+            "insertion_code": item.insertion_code,
+            "label": item.label,
+        }
+        for item in resolved_motif
+    ]
 
     if config.out_dir:
         out_dir = Path(config.out_dir)
@@ -283,7 +300,7 @@ def run_denovo(config: DenovoConfig) -> DenovoResult:
         )
 
     trace = {
-        "pipeline_version": "enzypilot-denovo-0.2.0",
+        "pipeline_version": "enzypilot-denovo-0.3.0",
         "config": asdict(config),
         "motif_residues": motif_residues,
         "summary": summary,

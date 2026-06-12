@@ -118,7 +118,7 @@ def plan_candidate_regions(
         return classified_df
 
     candidate_df = classified_df[
-        (classified_df["editable"] == True)
+        classified_df["editable"].eq(True)
         & (~classified_df["residue_name"].str.upper().isin(SPECIAL_STRUCTURAL_RESIDUES))
     ].copy()
 

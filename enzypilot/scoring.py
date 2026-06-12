@@ -133,3 +133,90 @@ def score_residues(
         + w_safety * df["safety_score"]
     )
     return df
+
+
+STRUCTURE_V2_WEIGHTS = {
+    "thermostability": {
+        "distance": 0.30,
+        "exposure": 0.30,
+        "rigidity": 0.20,
+        "safety": 0.20,
+    },
+    "activity_preservation": {
+        "distance": 0.55,
+        "exposure": 0.20,
+        "rigidity": 0.15,
+        "safety": 0.10,
+    },
+    "solubility": {
+        "distance": 0.20,
+        "exposure": 0.55,
+        "rigidity": 0.15,
+        "safety": 0.10,
+    },
+    "general": {
+        "distance": 0.35,
+        "exposure": 0.30,
+        "rigidity": 0.20,
+        "safety": 0.15,
+    },
+}
+
+
+def add_structure_v2_scores(
+    feature_df: pd.DataFrame,
+    objective: str,
+    disabled_features: set[str] | None = None,
+) -> pd.DataFrame:
+    """Score structure_v2 features with explicit, inspectable weights."""
+    disabled = disabled_features or set()
+    df = feature_df.copy()
+    weights = dict(
+        STRUCTURE_V2_WEIGHTS.get(objective, STRUCTURE_V2_WEIGHTS["general"])
+    )
+
+    df["distance_score"] = (
+        df["heavy_atom_distance_to_active_site"].astype(float) / 15.0
+    ).clip(lower=0.0, upper=1.0)
+    df["exposure_score"] = df["relative_sasa"].astype(float).clip(0.0, 1.0)
+    df["rigidity_score"] = (
+        1.0 - df["bfactor_percentile"].astype(float)
+    ).clip(0.0, 1.0)
+    df["safety_score"] = df["residue_name"].str.upper().apply(
+        lambda name: 0.0 if name in SPECIAL_STRUCTURAL else 1.0
+    )
+
+    feature_columns = {
+        "distance": "distance_score",
+        "exposure": "exposure_score",
+        "rigidity": "rigidity_score",
+        "safety": "safety_score",
+    }
+    active_weights = {
+        name: weight
+        for name, weight in weights.items()
+        if name not in disabled and weight > 0
+    }
+    total = sum(active_weights.values()) or 1.0
+    df["candidate_score"] = 0.0
+    for name, weight in active_weights.items():
+        df["candidate_score"] += (
+            weight / total
+        ) * df[feature_columns[name]].astype(float)
+    return df
+
+
+def strategy_label(row: pd.Series) -> str:
+    """Assign a review strategy without proposing a concrete substitution."""
+    secondary = str(row.get("secondary_structure", "") or "")
+    relative_sasa = float(row.get("relative_sasa", 0.0) or 0.0)
+    bfactor = float(row.get("bfactor_percentile", 0.0) or 0.0)
+    residue_class = str(row.get("residue_class", "other"))
+
+    if relative_sasa >= 0.45 and residue_class in {"charged", "polar"}:
+        return "surface_charge_review"
+    if bfactor >= 0.70 or secondary in {"-", "S", "T"}:
+        return "flexible_loop_review"
+    if relative_sasa <= 0.20:
+        return "core_packing_review"
+    return "conservative_substitution_review"

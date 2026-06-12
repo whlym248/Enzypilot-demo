@@ -158,7 +158,7 @@ def test_pipeline_rejects_bad_pdb_id_format(tmp_path):
 
 
 def test_pipeline_missing_chain_raises(tmp_path):
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError):
         run_pipeline(
             RunConfig(
                 pdb=str(DEMO_PDB),

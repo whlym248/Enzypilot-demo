@@ -1,10 +1,7 @@
 from pathlib import Path
 
-import pytest
-
 from enzypilot.denovo.adapters import (
     AdapterPlan,
-    AdapterStatus,
     ProteinMPNNAdapter,
     RFdiffusionAdapter,
     ValidationAdapter,

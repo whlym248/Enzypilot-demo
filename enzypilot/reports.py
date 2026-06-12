@@ -10,6 +10,7 @@ def build_limitations_text(
     objective: str,
     pdb_source: str,
     n_active_site: int,
+    scoring_version: str = "structure_v2",
 ) -> str:
     """Build a Markdown `limitations.md` body for one EnzyPilot run.
 
@@ -24,11 +25,15 @@ def build_limitations_text(
         f"- Objective requested: **{objective}**",
         f"- Structure source: **{pdb_source}**",
         f"- Active-site residues provided: **{n_active_site}**",
+        f"- Scoring version: **{scoring_version}**",
         "",
         "## What this run IS",
         "",
         "- A deterministic, interpretable planning workflow.",
-        "- A CA-distance and neighbour-count heuristic over a single PDB chain.",
+        (
+            "- A CPU-compatible structural feature workflow over one selected "
+            "PDB chain."
+        ),
         "- A short list of candidate residues for expert structural review.",
         "",
         "## What this run IS NOT",
@@ -42,11 +47,23 @@ def build_limitations_text(
         "## Important scientific caveats specific to this heuristic",
         "",
         "- **Active site = the residues you passed in.** Substrate-binding pocket, oxyanion-hole, lid-loop, allosteric, glycosylation, and oligomeric-interface residues are NOT auto-protected. If you want them protected, list them in `--active-site`.",
-        "- **`exposure_score` is per-chain CA density, not SASA.** It is normalised to this run's maximum neighbour count, so scores from different runs / different proteins are not comparable.",
+        (
+            "- **Baseline exposure is CA density; structure_v2 exposure is "
+            "Shrake-Rupley relative SASA.** Neither is an experimental "
+            "solubility measurement."
+        ),
         "- **Single chain only.** Only the chain you selected is analysed. Interface residues for homo- or hetero-oligomeric enzymes are not protected by this run.",
         "- **Single-residue scoring.** Real thermostability / activity engineering is typically combinatorial; the score does not consider epistasis.",
         "- **PRO / CYS asymmetry.** The pipeline filters GLY/PRO/CYS out of candidate *positions*. Strategies that *introduce* PRO (loop rigidification) or *introduce* CYS pairs (engineered disulfides) — both common thermostability levers — are out of scope.",
-        "- **Distance saturates at 20 Å.** Residues farther than 20 Å are indistinguishable in `distance_score`; ranking among them is driven entirely by `exposure_score`.",
+        (
+            "- **Distance scores saturate.** Baseline saturates at 20 Angstrom; "
+            "structure_v2 heavy-atom distance saturates at 15 Angstrom."
+        ),
+        (
+            "- **Interface and hetero-atom checks are geometric warnings.** "
+            "They do not identify biological assemblies, ligand relevance, "
+            "metal coordination chemistry, or catalytic waters."
+        ),
         "- **Residue numbering.** EnzyPilot trusts the `auth_seq_id` numbering in the PDB you pass. PDB renumbering, signal-peptide truncation, and UniProt / literature offsets can all silently misalign your `--active-site` numbers. Verify against your PDB.",
         "",
         "## How to use these outputs responsibly",

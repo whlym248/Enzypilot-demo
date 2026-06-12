@@ -27,25 +27,46 @@ import pandas as pd
 from src.goal_parser import parse_goal
 from src.pdb_analyzer import (
     compute_distance_to_active_site,
-    get_active_site_coordinates,
-    get_residue_ca_coordinates,
     load_structure,
 )
 from src.utils import download_pdb
 
 from .objectives import get_profile
 from .reports import build_limitations_text, build_run_summary
-from .residue_input import parse_residue_list, residue_numbers
-from .scoring import SPECIAL_STRUCTURAL, add_features, score_residues
+from .residue_input import parse_residue_list
+from .scoring import (
+    SPECIAL_STRUCTURAL,
+    add_features,
+    add_structure_v2_scores,
+    score_residues,
+    strategy_label,
+)
+from .structural_features import compute_structure_features
+from .structure import ResolvedResidue, validate_residue_references
 
 
 CANDIDATE_COLUMNS = [
     "residue_label",
     "residue_name",
     "residue_number",
+    "insertion_code",
+    "x",
+    "y",
+    "z",
     "residue_class",
     "min_distance_to_active_site",
+    "heavy_atom_distance_to_active_site",
     "neighbor_count",
+    "cb_contact_count",
+    "sasa",
+    "relative_sasa",
+    "mean_bfactor",
+    "bfactor_percentile",
+    "rigidity_score",
+    "secondary_structure",
+    "dssp_rsa",
+    "min_distance_to_other_chain",
+    "min_distance_to_hetero",
     "exposure_score",
     "distance_score",
     "safety_score",
@@ -54,6 +75,9 @@ CANDIDATE_COLUMNS = [
     "editable",
     "edit_recommendation",
     "suggested_strategy",
+    "strategy_label",
+    "feature_warnings",
+    "scoring_version",
     "rationale",
     "validation_required",
 ]
@@ -73,6 +97,11 @@ class RunConfig:
     out_dir: str | None = None
     data_dir: str = "data"
     distance_scale: float = 20.0
+    scoring_version: str = "structure_v2"
+    dssp: str = "auto"
+    allow_interface_candidates: bool = False
+    interface_cutoff: float = 5.0
+    hetero_warning_cutoff: float = 4.0
 
     def __post_init__(self) -> None:
         if self.max_candidates < 0:
@@ -100,6 +129,14 @@ class RunConfig:
                 "protect_radius must be <= caution_radius "
                 f"(got {self.protect_radius} vs {self.caution_radius})"
             )
+        if self.scoring_version not in {"baseline", "structure_v2"}:
+            raise ValueError(
+                "scoring_version must be 'baseline' or 'structure_v2'"
+            )
+        if self.dssp not in {"auto", "off", "required"}:
+            raise ValueError("dssp must be one of: auto, off, required")
+        if self.interface_cutoff < 0 or self.hetero_warning_cutoff < 0:
+            raise ValueError("interface and hetero cutoffs must be non-negative")
 
 
 @dataclass
@@ -108,6 +145,7 @@ class RunResult:
     paths: dict[str, str]
     summary: dict[str, Any]
     candidates: list[dict[str, Any]] = field(default_factory=list)
+    residues: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _resolve_pdb_input(pdb_arg: str, data_dir: str) -> tuple[str, str]:
@@ -130,43 +168,41 @@ def _resolve_pdb_input(pdb_arg: str, data_dir: str) -> tuple[str, str]:
 
 
 def _build_active_site_metadata(
-    parsed_residues: list[dict[str, object]],
-    feature_df: pd.DataFrame,
+    resolved: list[ResolvedResidue],
 ) -> list[dict[str, Any]]:
-    """Fill in residue names from the structure when only numbers were given."""
-    out: list[dict[str, Any]] = []
-    by_number = {int(r["residue_number"]): r for _, r in feature_df.iterrows()}
-    for item in parsed_residues:
-        number = int(item["number"])
-        struct_row = by_number.get(number)
-        if struct_row is not None:
-            resolved_name = str(struct_row["residue_name"]).upper()
-        else:
-            resolved_name = str(item.get("name") or "UNK").upper()
-        label = f"{resolved_name.title()}{number}"
-        out.append(
-            {
-                "name": resolved_name,
-                "number": number,
-                "label": label,
-                "role": "user-specified active-site residue",
-            }
-        )
-    return out
+    return [
+        {
+            **item.to_dict(),
+            "role": "user-specified active-site residue",
+        }
+        for item in resolved
+    ]
 
 
 def _classify_row(
     row: pd.Series,
-    active_site_set: set[int],
+    active_site_set: set[tuple[int, str]],
     protect_radius: float,
     caution_radius: float,
     objective: str,
+    scoring_version: str,
+    allow_interface_candidates: bool,
+    interface_cutoff: float,
 ) -> tuple[str, bool, str, str]:
     """Return (risk_level, editable, edit_recommendation, rationale)."""
     residue_number = int(row["residue_number"])
-    distance = float(row["min_distance_to_active_site"])
+    residue_identity = (
+        residue_number,
+        str(row.get("insertion_code", "") or ""),
+    )
+    distance_column = (
+        "heavy_atom_distance_to_active_site"
+        if scoring_version == "structure_v2"
+        else "min_distance_to_active_site"
+    )
+    distance = float(row[distance_column])
 
-    if residue_number in active_site_set:
+    if residue_identity in active_site_set:
         return (
             "protected",
             False,
@@ -187,12 +223,25 @@ def _classify_row(
             "caution",
             "Moderate distance from active site; requires structural review.",
         )
+    interface_distance = row.get("min_distance_to_other_chain")
+    if (
+        scoring_version == "structure_v2"
+        and not allow_interface_candidates
+        and pd.notna(interface_distance)
+        and float(interface_distance) <= interface_cutoff
+    ):
+        return (
+            "interface",
+            False,
+            "locked",
+            "Within the protein-chain interface cutoff; excluded by default.",
+        )
     return (
         "lower",
         True,
         "editable",
         (
-            "Outside caution radius by CA distance; candidate region for "
+            f"Outside caution radius by {distance_column}; candidate region for "
             f"{objective}-oriented exploration."
         ),
     )
@@ -200,25 +249,73 @@ def _classify_row(
 
 def _select_candidates(
     feature_df: pd.DataFrame,
-    active_site_set: set[int],
+    active_site_set: set[tuple[int, str]],
     protect_radius: float,
     caution_radius: float,
     objective: str,
     max_candidates: int,
-) -> pd.DataFrame:
+    scoring_version: str,
+    allow_interface_candidates: bool,
+    interface_cutoff: float,
+    hetero_warning_cutoff: float,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows: list[dict[str, Any]] = []
     for _, row in feature_df.iterrows():
         risk_level, editable, edit_recommendation, rationale = _classify_row(
-            row, active_site_set, protect_radius, caution_radius, objective
+            row,
+            active_site_set,
+            protect_radius,
+            caution_radius,
+            objective,
+            scoring_version,
+            allow_interface_candidates,
+            interface_cutoff,
+        )
+        hetero_distance = row.get("min_distance_to_hetero")
+        warnings: list[str] = []
+        if (
+            pd.notna(hetero_distance)
+            and float(hetero_distance) <= hetero_warning_cutoff
+        ):
+            warnings.append("near_hetero_atom")
+        strategy = (
+            strategy_label(row)
+            if scoring_version == "structure_v2"
+            else "conservative_substitution_review"
         )
         rows.append(
             {
                 "residue_label": row["residue_label"],
                 "residue_name": row["residue_name"],
                 "residue_number": int(row["residue_number"]),
+                "insertion_code": str(row.get("insertion_code", "")),
+                "x": float(row.get("x", 0.0)),
+                "y": float(row.get("y", 0.0)),
+                "z": float(row.get("z", 0.0)),
                 "residue_class": row.get("residue_class", "other"),
                 "min_distance_to_active_site": float(row["min_distance_to_active_site"]),
+                "heavy_atom_distance_to_active_site": _optional_float(
+                    row.get("heavy_atom_distance_to_active_site")
+                ),
                 "neighbor_count": int(row.get("neighbor_count", 0)),
+                "cb_contact_count": int(row.get("cb_contact_count", 0)),
+                "sasa": _optional_float(row.get("sasa")),
+                "relative_sasa": _optional_float(row.get("relative_sasa")),
+                "mean_bfactor": _optional_float(row.get("mean_bfactor")),
+                "bfactor_percentile": _optional_float(
+                    row.get("bfactor_percentile")
+                ),
+                "rigidity_score": _optional_float(row.get("rigidity_score")),
+                "secondary_structure": str(
+                    row.get("secondary_structure", "") or ""
+                ),
+                "dssp_rsa": _optional_float(row.get("dssp_rsa")),
+                "min_distance_to_other_chain": _optional_float(
+                    row.get("min_distance_to_other_chain")
+                ),
+                "min_distance_to_hetero": _optional_float(
+                    row.get("min_distance_to_hetero")
+                ),
                 "exposure_score": float(row.get("exposure_score", 0.0)),
                 "distance_score": float(row.get("distance_score", 0.0)),
                 "safety_score": float(row.get("safety_score", 0.0)),
@@ -227,9 +324,12 @@ def _select_candidates(
                 "editable": bool(editable),
                 "edit_recommendation": edit_recommendation,
                 "suggested_strategy": (
-                    "Review the residue in 3D; consider conservative substitutions "
-                    "only after structural and computational follow-up."
+                    "Review this position in 3D using the assigned strategy label; "
+                    "choose any substitution only after independent validation."
                 ),
+                "strategy_label": strategy,
+                "feature_warnings": ";".join(warnings),
+                "scoring_version": scoring_version,
                 "rationale": rationale,
                 "validation_required": True,
             }
@@ -237,14 +337,14 @@ def _select_candidates(
 
     classified = pd.DataFrame(rows, columns=CANDIDATE_COLUMNS)
     if classified.empty:
-        return classified
+        return classified, classified
 
     eligible = classified[
         classified["editable"]
         & (~classified["residue_name"].str.upper().isin(SPECIAL_STRUCTURAL))
     ].copy()
 
-    return (
+    candidates = (
         eligible.sort_values(
             by=["candidate_score", "min_distance_to_active_site", "residue_number"],
             ascending=[False, False, True],
@@ -252,6 +352,13 @@ def _select_candidates(
         .head(max_candidates)
         .reset_index(drop=True)
     )
+    return candidates, classified
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None or pd.isna(value):
+        return None
+    return float(value)
 
 
 def _format_candidates_markdown(candidates_df: pd.DataFrame) -> str:
@@ -261,6 +368,7 @@ def _format_candidates_markdown(candidates_df: pd.DataFrame) -> str:
     columns = [
         "residue_label",
         "min_distance_to_active_site",
+        "heavy_atom_distance_to_active_site",
         "exposure_score",
         "candidate_score",
         "residue_class",
@@ -269,7 +377,12 @@ def _format_candidates_markdown(candidates_df: pd.DataFrame) -> str:
     ]
     available = [c for c in columns if c in candidates_df.columns]
     table = candidates_df[available].copy()
-    for col in ("min_distance_to_active_site", "exposure_score", "candidate_score"):
+    for col in (
+        "min_distance_to_active_site",
+        "heavy_atom_distance_to_active_site",
+        "exposure_score",
+        "candidate_score",
+    ):
         if col in table.columns:
             table[col] = table[col].map(lambda v: round(float(v), 3))
 
@@ -289,6 +402,8 @@ def _build_design_report(
     candidates_df: pd.DataFrame,
     protect_radius: float,
     caution_radius: float,
+    scoring_version: str,
+    feature_metadata: dict[str, Any],
 ) -> str:
     active_lines = [
         f"- {r['label']} ({r['name']}{r['number']}) — {r['role']}"
@@ -315,6 +430,7 @@ def _build_design_report(
         f"- Chain analysed: **{summary['chain_id']}**",
         f"- Residues analysed: **{summary['n_residues_analysed']}**",
         f"- Candidate residues returned: **{summary['n_candidates']}**",
+        f"- Scoring version: **{scoring_version}**",
         f"- Protect radius: {protect_radius:.1f} Å, caution radius: {caution_radius:.1f} Å",
         "",
         "## User Goal",
@@ -339,18 +455,24 @@ def _build_design_report(
         "",
         "## Scoring Features (per residue)",
         "",
-        "- `min_distance_to_active_site` — CA-minimum distance to any active-site residue (Å).",
-        "- `neighbor_count` — number of CA atoms within 10 Å (coarse burial proxy).",
-        "- `exposure_score` — 1 − normalised neighbour count (higher → more exposed).",
-        "- `distance_score` — distance normalised to a 20 Å scale.",
+        "- `min_distance_to_active_site` — minimum C-alpha distance.",
+        "- `heavy_atom_distance_to_active_site` — minimum non-hydrogen atom distance in structure_v2.",
+        "- `relative_sasa` — Shrake-Rupley SASA divided by a residue reference maximum.",
+        "- `cb_contact_count` — C-beta contacts within 10 Angstrom; glycine uses C-alpha.",
+        "- `bfactor_percentile` — mean residue B-factor percentile within the selected chain.",
+        "- `min_distance_to_other_chain` / `min_distance_to_hetero` — geometric risk context.",
         "- `safety_score` — 0 for GLY/PRO/CYS, otherwise 1.",
         "- `candidate_score` — weighted blend defined by the chosen objective.",
+        "",
+        "**Feature provenance**",
+        *(f"- {item}" for item in feature_metadata.get("enabled_features", [])),
         "",
         "## Risk Levels",
         "",
         "- **protected** — user-listed active-site residue, excluded.",
         "- **high** — within protect radius of the active site, excluded.",
         "- **medium** — between protect and caution radius, marked for caution.",
+        "- **interface** — near another protein chain, excluded by default.",
         "- **lower** — beyond caution radius, eligible as candidate region.",
         "",
         "## Limitations",
@@ -370,36 +492,83 @@ def run_pipeline(config: RunConfig) -> RunResult:
     pdb_path, pdb_source = _resolve_pdb_input(config.pdb, config.data_dir)
 
     profile = get_profile(config.objective)
+    default_protect = (
+        5.0 if config.scoring_version == "structure_v2" else profile["protect_radius"]
+    )
+    default_caution = (
+        10.0
+        if config.scoring_version == "structure_v2"
+        else profile["caution_radius"]
+    )
     protect_radius = (
         config.protect_radius
         if config.protect_radius is not None
-        else profile["protect_radius"]
+        else default_protect
     )
     caution_radius = (
         config.caution_radius
         if config.caution_radius is not None
-        else profile["caution_radius"]
+        else default_caution
     )
+    if protect_radius > caution_radius:
+        raise ValueError(
+            "Effective protect_radius must be <= caution_radius "
+            f"(got {protect_radius} vs {caution_radius})."
+        )
 
     structure = load_structure(pdb_path)
-    residue_df = get_residue_ca_coordinates(structure, config.chain)
-
-    active_numbers = residue_numbers(parsed_residues)
-    active_site_df = get_active_site_coordinates(residue_df, active_numbers)
-    found_numbers = set(int(n) for n in active_site_df["residue_number"].tolist())
-    missing_numbers = [n for n in active_numbers if int(n) not in found_numbers]
-    if missing_numbers:
-        raise ValueError(
-            f"Active-site residue numbers not found in chain {config.chain!r}: "
-            f"{missing_numbers}. Check the PDB numbering against your --active-site input."
-        )
-    analyzed_df = compute_distance_to_active_site(residue_df, active_site_df)
-    feature_df = add_features(analyzed_df)
-    feature_df = score_residues(
-        feature_df,
-        weights=profile["weights"],
-        distance_scale=config.distance_scale,
+    validated_frame, resolved_active = validate_residue_references(
+        structure=structure,
+        chain_id=config.chain,
+        requested=parsed_residues,
     )
+
+    feature_metadata: dict[str, Any]
+    if config.scoring_version == "structure_v2":
+        structure_df, feature_metadata = compute_structure_features(
+            structure=structure,
+            pdb_path=pdb_path,
+            chain_id=config.chain,
+            active_residues=resolved_active,
+            dssp_mode=config.dssp,
+        )
+        feature_df = add_features(structure_df)
+        feature_df = add_structure_v2_scores(
+            feature_df,
+            objective=config.objective,
+        )
+    else:
+        residue_df = validated_frame.drop(columns=["_residue"])
+        active_identities = {
+            (item.number, item.insertion_code) for item in resolved_active
+        }
+        active_site_df = residue_df[
+            residue_df.apply(
+                lambda row: (
+                    int(row["residue_number"]),
+                    str(row.get("insertion_code", "") or ""),
+                )
+                in active_identities,
+                axis=1,
+            )
+        ]
+        analyzed_df = compute_distance_to_active_site(residue_df, active_site_df)
+        feature_df = add_features(analyzed_df)
+        feature_df = score_residues(
+            feature_df,
+            weights=profile["weights"],
+            distance_scale=config.distance_scale,
+        )
+        feature_metadata = {
+            "feature_set": "baseline",
+            "enabled_features": [
+                "ca_active_site_distance",
+                "ca_neighbor_density",
+                "residue_safety",
+            ],
+            "optional_features": {"dssp": False},
+            "notes": ["Baseline scoring selected."],
+        }
 
     raw_goal = config.goal_text or "(no goal text provided)"
     parsed_goal = parse_goal(
@@ -409,14 +578,21 @@ def run_pipeline(config: RunConfig) -> RunResult:
         objective=config.objective,
     )
 
-    active_site_meta = _build_active_site_metadata(parsed_residues, feature_df)
-    candidates_df = _select_candidates(
+    active_site_meta = _build_active_site_metadata(resolved_active)
+    active_identities = {
+        (item.number, item.insertion_code) for item in resolved_active
+    }
+    candidates_df, classified_df = _select_candidates(
         feature_df,
-        active_site_set=set(active_numbers),
+        active_site_set=active_identities,
         protect_radius=protect_radius,
         caution_radius=caution_radius,
         objective=config.objective,
         max_candidates=config.max_candidates,
+        scoring_version=config.scoring_version,
+        allow_interface_candidates=config.allow_interface_candidates,
+        interface_cutoff=config.interface_cutoff,
+        hetero_warning_cutoff=config.hetero_warning_cutoff,
     )
 
     summary = build_run_summary(
@@ -444,16 +620,19 @@ def run_pipeline(config: RunConfig) -> RunResult:
         candidates_df=candidates_df,
         protect_radius=protect_radius,
         caution_radius=caution_radius,
+        scoring_version=config.scoring_version,
+        feature_metadata=feature_metadata,
     )
     limitations_md = build_limitations_text(
         enzyme_name=config.enzyme_name,
         objective=profile["name"],
         pdb_source=pdb_source,
         n_active_site=len(active_site_meta),
+        scoring_version=config.scoring_version,
     )
 
     trace = {
-        "pipeline_version": "enzypilot-0.2.0",
+        "pipeline_version": "enzypilot-0.3.0",
         "config": asdict(config),
         "parsed_goal": parsed_goal,
         "objective_profile": dict(profile),
@@ -463,7 +642,11 @@ def run_pipeline(config: RunConfig) -> RunResult:
             "caution_radius": caution_radius,
             "distance_scale": config.distance_scale,
             "max_candidates": config.max_candidates,
+            "interface_cutoff": config.interface_cutoff,
+            "hetero_warning_cutoff": config.hetero_warning_cutoff,
         },
+        "scoring_version": config.scoring_version,
+        "feature_provenance": feature_metadata,
         "summary": summary,
         "candidate_residue_labels": [
             str(label) for label in candidates_df.get("residue_label", [])
@@ -495,4 +678,5 @@ def run_pipeline(config: RunConfig) -> RunResult:
         },
         summary=summary,
         candidates=candidates_df.to_dict(orient="records"),
+        residues=classified_df.to_dict(orient="records"),
     )
