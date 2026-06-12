@@ -1,5 +1,26 @@
 # Development Log — EnzyPilot 2.0 Upgrade
 
+## EnzyPilot 0.3 upgrade
+
+Version 0.3 turns the earlier CLI prototype into an installable, tested
+portfolio project:
+
+- strict chain, residue-name, number, and insertion-code validation shared by
+  mutation and de novo workflows
+- default structure_v2 scoring with heavy-atom distance, Shrake-Rupley SASA,
+  C-beta contacts, B-factor percentile, interface distance, hetero-atom
+  warnings, and optional DSSP
+- retained baseline scorer for controlled comparison
+- `enzypilot doctor` and `enzypilot benchmark`
+- curated evidence manifest with explicit single-point versus combination
+  evidence policy
+- unified Mutation / De Novo / Benchmark Streamlit interface
+- `pyproject.toml`, MIT license, Ruff, coverage threshold, and Windows/Linux CI
+- English primary documentation and Chinese quickstart
+
+The scientific boundary remains unchanged: outputs are planning hypotheses,
+not validated mutation or enzyme-design claims.
+
 This log summarises the upgrade from the PETase-only EnzyPilot demo to a
 general, deterministic enzyme mutation planning workflow.
 

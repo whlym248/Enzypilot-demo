@@ -1,49 +1,24 @@
 # Demo Walkthrough
 
-## 2-Minute Demo Script
+## Two-minute script
 
-1. Open the app with `streamlit run app.py`.
-2. Point out the warning: EnzyPilot generates redesign hypotheses for validation, not experimentally validated enzyme designs.
-3. Use the default PETase goal: `Improve thermostability while preserving catalytic activity`.
-4. Click **Run EnzyPilot Demo**.
-5. Show the parsed goal JSON and the protected catalytic residues.
-6. Show the candidate regions table and explain that these are review targets, not final mutations.
-7. Show the validation plan and exported files.
+1. Run `streamlit run app.py`.
+2. Point out the warning that EnzyPilot is a planning tool, not a validated
+   design platform.
+3. In **Mutation**, keep the bundled PETase demo and click **Run mutation
+   analysis**.
+4. Show the residue count, candidate count, strategy labels, score plot, and
+   three-dimensional C-alpha map.
+5. Explain that structure_v2 uses heavy-atom distance, SASA, contacts,
+   B-factor, interface context, hetero-atom warnings, and optional DSSP.
+6. In **De Novo**, generate the protocol and show that every external tool is
+   marked `executed=false`.
+7. In **Benchmark**, explain the evidence policy and the openly reported
+   negative reference result.
 
-## Example Input
+## Key message
 
-```text
-Improve thermostability while preserving catalytic activity
-```
-
-Demo metadata:
-
-- Enzyme: PETase from *Ideonella sakaiensis*
-- PDB: `5XJH`
-- Chain: `A`
-- Protected catalytic triad: Ser160, Asp206, His237
-
-## Expected Output Sections
-
-- Parsed goal JSON.
-- Protected catalytic residues.
-- Candidate regions for further validation.
-- Risk level notes.
-- Validation plan.
-- Saved output paths.
-- Download buttons for CSV, Markdown, and JSON trace.
-
-## How To Explain The Scientific Logic
-
-EnzyPilot uses structured metadata and a local PDB file to protect the known catalytic triad. It computes a simple CA-distance from each residue to the active-site residues. Residues close to the catalytic triad are treated as protected or higher risk. Farther residues may appear as candidate regions for follow-up review.
-
-This is a traceable planning workflow. It does not model enzyme kinetics, binding affinity, or experimental thermostability.
-
-## How To Explain Limitations
-
-Use cautious language:
-
-- Candidate regions are hypotheses for further validation.
-- The CA-distance rule is a simple approximation.
-- The workflow does not claim any mutation is validated.
-- Any real redesign claim would require structural review, computational scoring, substrate-risk checks, and wet-lab experiments.
+The strongest part of EnzyPilot is not a claim of predictive performance. It
+is the traceable handoff from validated structural input to conservative
+candidate ranking, explicit limitations, reproducible artefacts, and an
+evaluation that is willing to report poor recovery.
