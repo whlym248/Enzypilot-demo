@@ -79,7 +79,7 @@ def plan_candidate_regions(
         if residue_number in active_site_set:
             risk_level: str = "protected"
             editable: bool | str = False
-            reason = "Catalytic triad residue; do not mutate in this demo."
+            reason = "User-specified active-site residue; locked out of candidates."
         elif distance <= protect_radius:
             risk_level = "high"
             editable = False
@@ -118,7 +118,7 @@ def plan_candidate_regions(
         return classified_df
 
     candidate_df = classified_df[
-        (classified_df["editable"] == True)
+        classified_df["editable"].eq(True)
         & (~classified_df["residue_name"].str.upper().isin(SPECIAL_STRUCTURAL_RESIDUES))
     ].copy()
 
@@ -133,41 +133,46 @@ def plan_candidate_regions(
 
 
 def build_mutation_plan(parsed_goal: dict, pdb_summary: dict) -> dict:
-    """Build a conservative planning output without designing mutations."""
-    protected_residues = pdb_summary.get("protected_residues", [])
+    """Legacy planning placeholder.
 
-    candidate_regions = [
+    DO NOT extend. This function returns generic structural-region notes
+    derived from the input only — it does NOT inspect the structure or
+    compute candidate regions. The modern code path is
+    ``enzypilot.pipeline.run_pipeline``; new callers should use that.
+
+    Kept because ``app.py`` (Streamlit) and ``tests/test_smoke.py`` still
+    consume it.
+    """
+    protected_residues = pdb_summary.get("protected_residues", [])
+    enzyme_name = pdb_summary.get("enzyme_name", "the target enzyme")
+    pdb_id = pdb_summary.get("pdb_id", "the provided PDB")
+
+    candidate_regions: list[dict[str, str]] = [
         {
-            "region": "surface-exposed flexible loops away from active site",
-            "rationale": "Often reviewed for thermostability tuning with lower direct catalytic risk.",
-            "risk_level": "low_to_moderate",
-        },
-        {
-            "region": "non-catalytic residues near secondary-structure termini",
-            "rationale": "May affect local stability while avoiding direct mutation of catalytic residues.",
-            "risk_level": "moderate",
-        },
-        {
-            "region": "candidate salt-bridge or hydrogen-bond network positions",
-            "rationale": "Potential thermostability mechanism, pending structural inspection.",
-            "risk_level": "moderate",
-        },
+            "region": "(no structural candidate regions computed by this legacy helper)",
+            "rationale": (
+                "build_mutation_plan does not compute candidate regions from the "
+                "structure. Use enzypilot.pipeline.run_pipeline for the "
+                "interpretable per-residue scoring path."
+            ),
+            "risk_level": "unknown",
+        }
     ]
 
     return {
-        "planning_mode": "region_prioritization_only",
+        "planning_mode": "legacy_region_placeholder",
         "protected_residues": protected_residues,
         "candidate_regions": candidate_regions,
         "excluded_actions": [
-            "Do not mutate protected catalytic triad residues.",
+            "Do not mutate the user-specified active-site residues.",
             "Do not present candidates as validated designs.",
             "Do not claim preserved activity without validation.",
         ],
         "next_steps": [
-            "Download and inspect PDB 5XJH.",
-            "Calculate distances from catalytic residues.",
-            "Filter candidate regions outside the active-site neighborhood.",
-            "Review literature before proposing specific mutations.",
+            f"Inspect the provided structure ({pdb_id}) in 3D.",
+            "Calculate distances from the user-supplied active-site residues.",
+            "Filter candidate regions outside the active-site neighbourhood.",
+            f"Review literature for {enzyme_name} before proposing specific mutations.",
         ],
         "goal_objectives": parsed_goal.get("objectives", []),
     }

@@ -153,7 +153,7 @@ def generate_markdown_report(
         "**Constraints**",
         _format_list(parsed_goal.get("constraints", [])),
         "",
-        "## PETase Case Information",
+        f"## {metadata.get('enzyme_name', 'Enzyme')} Case Information",
         "",
         f"- Enzyme: {metadata.get('enzyme_name', 'unknown')}",
         f"- Organism: {metadata.get('organism', 'unknown')}",

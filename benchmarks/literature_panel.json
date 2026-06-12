@@ -1,0 +1,228 @@
+{
+  "schema_version": "0.3.0",
+  "description": "Curated position-recovery panel. Experimental effects from different papers are never pooled as a common effect size.",
+  "targets": [
+    {
+      "target_id": "ispetase_5xjh",
+      "enzyme": "Ideonella sakaiensis PETase",
+      "group": "pet_hydrolase",
+      "pdb": "5XJH",
+      "chain": "A",
+      "active_site": "SER160,ASP206,HIS237",
+      "objective": "thermostability",
+      "sources": [
+        {
+          "doi": "10.1021/acscatal.0c05126",
+          "url": "https://pubs.acs.org/doi/10.1021/acscatal.0c05126",
+          "title": "Computational redesign of a PETase by the GRAPE strategy"
+        },
+        {
+          "doi": "10.1038/s41586-022-04599-z",
+          "url": "https://www.nature.com/articles/s41586-022-04599-z",
+          "title": "Machine learning-aided engineering of hydrolases for PET depolymerization"
+        },
+        {
+          "doi": "10.1038/s41467-023-37415-x",
+          "url": "https://www.nature.com/articles/s41467-023-37415-x",
+          "title": "Structure and function of PHL7 bound to its product"
+        }
+      ],
+      "evidence": [
+        {
+          "mutation": "L117F",
+          "position": 117,
+          "experimental_direction": "higher_melting_temperature",
+          "evidence_grade": "reported_single",
+          "source_doi": "10.1021/acscatal.0c05126",
+          "include_primary_metric": true,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "Q119Y",
+          "position": 119,
+          "experimental_direction": "higher_melting_temperature",
+          "evidence_grade": "reported_single",
+          "source_doi": "10.1021/acscatal.0c05126",
+          "include_primary_metric": true,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "S121E/D186H/R224Q/N233K/R280A",
+          "position": null,
+          "experimental_direction": "FAST-PETase combination",
+          "evidence_grade": "combination_only",
+          "source_doi": "10.1038/s41586-022-04599-z",
+          "include_primary_metric": false,
+          "numbering_mapping": "published IsPETase numbering",
+          "exclusion_reason": "Combination design is not treated as single-point evidence."
+        }
+      ]
+    },
+    {
+      "target_id": "phl7_7nei",
+      "enzyme": "PHL7 polyester hydrolase",
+      "group": "pet_hydrolase",
+      "pdb": "7NEI",
+      "chain": "A",
+      "active_site": "SER131,ASP177,HIS209",
+      "objective": "thermostability",
+      "sources": [
+        {
+          "doi": "10.1038/s41467-023-37415-x",
+          "url": "https://www.nature.com/articles/s41467-023-37415-x",
+          "title": "Structure and function of PHL7 bound to its product"
+        }
+      ],
+      "evidence": [
+        {
+          "mutation": "L93F",
+          "position": 93,
+          "experimental_direction": "higher_thermal_stability",
+          "evidence_grade": "reported_single",
+          "source_doi": "10.1038/s41467-023-37415-x",
+          "include_primary_metric": true,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "Q95Y",
+          "position": 95,
+          "experimental_direction": "higher_thermal_stability",
+          "evidence_grade": "reported_single",
+          "source_doi": "10.1038/s41467-023-37415-x",
+          "include_primary_metric": true,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "L210T",
+          "position": 210,
+          "experimental_direction": "higher_activity_and_melting_point",
+          "evidence_grade": "reported_single",
+          "source_doi": "10.1038/s41467-023-37415-x",
+          "include_primary_metric": true,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "D233K",
+          "position": 233,
+          "experimental_direction": "higher_activity_and_melting_point",
+          "evidence_grade": "reported_single",
+          "source_doi": "10.1038/s41467-023-37415-x",
+          "include_primary_metric": true,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "H185S",
+          "position": 185,
+          "experimental_direction": "lower_stability_and_activity",
+          "evidence_grade": "reported_single_negative",
+          "source_doi": "10.1038/s41467-023-37415-x",
+          "include_primary_metric": false,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": "Negative-control mutation is not a beneficial-position label."
+        }
+      ]
+    },
+    {
+      "target_id": "lcc_4eb0",
+      "enzyme": "Leaf-branch compost cutinase",
+      "group": "pet_hydrolase",
+      "pdb": "4EB0",
+      "chain": "A",
+      "active_site": "SER165,ASP210,HIS242",
+      "objective": "thermostability",
+      "sources": [
+        {
+          "doi": "10.1038/s41586-020-2149-4",
+          "url": "https://www.nature.com/articles/s41586-020-2149-4",
+          "title": "An engineered PET depolymerase to break down and recycle plastic bottles"
+        }
+      ],
+      "evidence": [
+        {
+          "mutation": "Y127G",
+          "position": 127,
+          "experimental_direction": "higher_melting_temperature_lower_residual_activity",
+          "evidence_grade": "reported_single_tradeoff",
+          "source_doi": "10.1038/s41586-020-2149-4",
+          "include_primary_metric": true,
+          "numbering_mapping": "PDB chain A position",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "F243I/D238C/S283C/Y127G",
+          "position": null,
+          "experimental_direction": "ICCG combination",
+          "evidence_grade": "combination_only",
+          "source_doi": "10.1038/s41586-020-2149-4",
+          "include_primary_metric": false,
+          "numbering_mapping": "published LCC numbering",
+          "exclusion_reason": "Combination design is not treated as single-point evidence."
+        }
+      ]
+    },
+    {
+      "target_id": "rml_3tgl",
+      "enzyme": "Rhizomucor miehei lipase",
+      "group": "external_lipase",
+      "pdb": "3TGL",
+      "chain": "A",
+      "active_site": "SER144,ASP203,HIS257",
+      "objective": "thermostability",
+      "sources": [
+        {
+          "doi": "10.1128/AEM.02129-17",
+          "url": "https://journals.asm.org/doi/10.1128/AEM.02129-17",
+          "title": "Enhancing the thermostability of Rhizomucor miehei lipase"
+        }
+      ],
+      "evidence": [
+        {
+          "mutation": "T18K",
+          "position": 18,
+          "experimental_direction": "stabilizing_component_of_best_variant",
+          "evidence_grade": "reported_single_from_screen",
+          "source_doi": "10.1128/AEM.02129-17",
+          "include_primary_metric": true,
+          "numbering_mapping": "Validated against PDB 3TGL chain A",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "T22I",
+          "position": 22,
+          "experimental_direction": "stabilizing_component_of_best_variant",
+          "evidence_grade": "reported_single_from_screen",
+          "source_doi": "10.1128/AEM.02129-17",
+          "include_primary_metric": true,
+          "numbering_mapping": "Validated against PDB 3TGL chain A",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "E230I",
+          "position": 230,
+          "experimental_direction": "stabilizing_component_of_best_variant",
+          "evidence_grade": "reported_single_from_screen",
+          "source_doi": "10.1128/AEM.02129-17",
+          "include_primary_metric": true,
+          "numbering_mapping": "Validated against PDB 3TGL chain A",
+          "exclusion_reason": null
+        },
+        {
+          "mutation": "S56C/Q193C",
+          "position": null,
+          "experimental_direction": "engineered_disulfide_combination",
+          "evidence_grade": "combination_only",
+          "source_doi": "10.1128/AEM.02129-17",
+          "include_primary_metric": false,
+          "numbering_mapping": "Published RML numbering",
+          "exclusion_reason": "Disulfide pair is not treated as single-point evidence."
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,10 @@
 # Project Specification: EnzyPilot
 
+> Historical note: this document defined the original PETase-only demo.
+> EnzyPilot 0.3 preserves its scientific guardrails while adding strict
+> residue validation, structure_v2 features, a benchmark, and a unified web
+> application. The current public behavior is documented in `README.md`.
+
 ## 1. Project Positioning
 
 **Project name:** EnzyPilot: Traceable Enzyme Redesign Planning Agent

@@ -1,53 +1,66 @@
-# Reviewer Guide
+# EnzyPilot 0.3 Reviewer Guide
 
-## What The Demo Does
-
-EnzyPilot is a small AI for Science workflow demo for enzyme redesign planning. It connects a natural-language goal, PETase metadata, PDB structure analysis, active-site protection, residue-distance risk labels, candidate regions, and exported trace artifacts.
-
-The core case is PETase from *Ideonella sakaiensis* using PDB `5XJH`. The goal is thermostability-oriented exploration while preserving catalytic activity.
-
-## What The Demo Does Not Do
-
-- It does not experimentally validate mutations.
-- It does not predict true catalytic activity.
-- It does not calculate binding affinity or enzyme kinetics.
-- It does not replace RFdiffusion, Rosetta, FoldX, docking, ColabFold, or wet-lab experiments.
-- It does not claim final enzyme designs.
-
-Candidate residues are shown as hypotheses and candidate regions for further validation only.
-
-## How To Run It
-
-From Windows PowerShell or Anaconda Prompt:
+## Five-minute review
 
 ```powershell
-conda create -n enzypilot python=3.11 -y
-conda activate enzypilot
-pip install -r requirements.txt
-python -m src.utils
+python -m pip install -e ".[dev]"
+enzypilot doctor
+ruff check .
 pytest
+```
+
+Run the mutation workflow:
+
+```powershell
+enzypilot run `
+  --pdb data/5xjh.pdb `
+  --active-site SER160,ASP206,HIS237 `
+  --objective thermostability `
+  --scoring-version structure_v2 `
+  --dssp off `
+  --out-dir outputs/reviewer_mutation
+```
+
+Verify:
+
+- the run analyses 263 residues in chain A
+- SER160, ASP206, and HIS237 are absent from candidates
+- the CSV contains heavy-atom distance, SASA, B-factor, contacts, and strategy
+- `trace.json` records `pipeline_version=enzypilot-0.3.0`
+- `feature_provenance` explains whether DSSP was available
+
+Try an invalid residue:
+
+```powershell
+enzypilot run --pdb data/5xjh.pdb --active-site ALA160
+```
+
+The command must fail with an identity-mismatch message and no result
+directory.
+
+Run de novo dry-run:
+
+```powershell
+enzypilot run-denovo `
+  --motif-pdb data/5xjh.pdb `
+  --motif-residues SER160,ASP206,HIS237 `
+  --out-dir outputs/reviewer_denovo
+```
+
+All `executed` fields must remain false.
+
+Run the web application:
+
+```powershell
 streamlit run app.py
 ```
 
-Then open the local Streamlit URL printed in the terminal.
+Confirm that Mutation, De Novo, and Benchmark tabs load. The application is
+English-first and includes a Chinese explanation panel.
 
-## How To Inspect Outputs
+## Scientific interpretation
 
-After clicking **Run EnzyPilot Demo**, the app writes files to `outputs/` and provides download buttons.
-
-- `outputs/candidate_mutations.csv`: candidate regions, distances, risk levels, rationale, and validation flags.
-- `outputs/design_report.md`: cautious Markdown report with scientific rationale, risk analysis, limitations, and validation plan.
-- `outputs/trace.json`: structured trace of input goal, metadata, thresholds, candidate labels, warnings, and limitations.
-
-## Code Map
-
-- `src/goal_parser.py`: deterministic goal parsing.
-- `src/utils.py`: JSON loading and RCSB PDB download helper.
-- `src/pdb_analyzer.py`: Biopython PDB parsing and CA-distance calculation.
-- `src/mutation_planner.py`: risk classification and candidate-region selection.
-- `src/report_writer.py`: Markdown report, JSON trace, and CSV export.
-- `app.py`: Streamlit user interface.
-
-## Review Notes
-
-The key scientific safeguard is active-site protection. Ser160, Asp206, and His237 are protected and should not appear as candidate regions. The report and trace should state that outputs require validation and should not be interpreted as experimentally validated mutations.
+The project demonstrates structure parsing, reproducible feature computation,
+conservative safety gates, workflow design, benchmark methodology, tests, and
+transparent limitations. It does not demonstrate a trained protein model or
+an experimentally validated enzyme.

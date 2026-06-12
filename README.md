@@ -1,125 +1,200 @@
-# EnzyPilot: Traceable Enzyme Redesign Planning Agent
+# EnzyPilot 0.3
 
-A lightweight AI4S workflow demo that turns an enzyme redesign goal into structural constraints, candidate mutation regions, risk analysis, and validation plan.
+EnzyPilot is a local, deterministic enzyme-engineering planning toolkit. It
+combines interpretable residue-level structural features, conservative safety
+filters, dry-run de novo protocol generation, and a literature
+position-recovery benchmark.
 
-## Motivation
+> EnzyPilot is not a validated enzyme-design platform. It does not predict
+> experimental success, generate a proven mutation, or replace expert review.
 
-Enzyme redesign requires connecting natural-language goals, protein structure, active-site constraints, and validation tools. EnzyPilot demonstrates a small, traceable workflow for that handoff: from a user goal to protected residues, residue-distance analysis, cautious candidate regions, and exportable review artifacts.
+[中文快速上手](README_zh.md)
 
-The demo case is PETase from *Ideonella sakaiensis* (`5XJH`), with the goal of exploring thermostability-oriented redesign while preserving catalytic activity.
+## Capabilities
 
-## What This Demo Does
+### Mutation planning
 
-- Parses a user redesign goal into structured objectives and constraints.
-- Loads the PETase PDB structure.
-- Protects active-site residues from mutation suggestions.
-- Computes each residue's CA-distance to the active site.
-- Suggests candidate mutation regions for further validation.
-- Generates CSV, Markdown, and JSON trace outputs.
+`enzypilot run` accepts a local PDB file or PDB ID and a user-defined active
+site. It validates residue identity and numbering before producing:
 
-## What This Demo Does Not Do
+- `candidate_mutations.csv`
+- `design_report.md`
+- `trace.json`
+- `limitations.md`
 
-- Does not experimentally validate mutations.
-- Does not predict true catalytic activity.
-- Does not replace RFdiffusion, Rosetta, FoldX, docking, or wet-lab experiments.
-- Does not claim final enzyme designs.
+The default `structure_v2` scorer calculates:
 
-Candidate residues are hypotheses for review and validation only.
+- C-alpha and minimum heavy-atom distance to the active site
+- Shrake-Rupley SASA and relative SASA
+- C-beta contact count, using C-alpha for glycine
+- mean residue B-factor and chain percentile
+- distance to another protein chain
+- distance to hetero atoms, ligands, and metals
+- optional DSSP secondary structure and RSA
+
+The output contains candidate **positions** and review strategy labels such as
+`surface_charge_review` and `core_packing_review`. It does not select a
+specific amino-acid replacement.
+
+### De novo dry-run
+
+`enzypilot run-denovo` validates motif residues against a local PDB and writes
+RFdiffusion-style, ProteinMPNN-style, and validation planning artefacts.
+External design tools are detected but never executed in this release.
+
+### Literature benchmark
+
+`enzypilot benchmark` compares the baseline and structure_v2 rankings on a
+curated panel. It reports recall@5/10/20, MRR, rank percentile, protection
+exclusion rate, random-baseline enrichment, and feature ablations.
+
+Only clearly mapped, beneficial single-point records contribute to the main
+metrics. Combination designs and unresolved numbering remain in the evidence
+trace with explicit exclusion reasons.
+
+The bundled reference run obtained PET-hydrolase macro recall@20 of **0.00**.
+This negative result is reported openly in
+[benchmarks/RESULTS.md](benchmarks/RESULTS.md): the hand-weighted heuristic is
+not a validated mutation-recovery model.
+
+### Unified web application
+
+The Streamlit app provides three tabs:
+
+- Mutation
+- De Novo
+- Benchmark
+
+It supports PDB upload, PDB IDs, interactive Plotly charts, dry-run protocol
+preview, benchmark comparisons, and ZIP downloads. Runtime artefacts are
+written to temporary directories rather than the repository.
+
+## Installation
+
+Python 3.11 or newer is required.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+```
+
+Run diagnostics:
+
+```powershell
+enzypilot doctor
+```
+
+DSSP is optional. If `mkdssp` or `dssp` is not on `PATH`, structure_v2
+continues without secondary-structure features unless `--dssp required` was
+selected.
 
 ## Quickstart
 
-From Windows PowerShell or Anaconda Prompt:
+Mutation planning:
 
 ```powershell
-conda create -n enzypilot python=3.11 -y
-conda activate enzypilot
-pip install -r requirements.txt
-python -m src.utils
+enzypilot run `
+  --pdb data/5xjh.pdb `
+  --active-site SER160,ASP206,HIS237 `
+  --objective thermostability `
+  --scoring-version structure_v2 `
+  --dssp auto `
+  --out-dir outputs/demo_v2
+```
+
+Insertion codes use explicit caret syntax:
+
+```text
+SER160^A, ASP206, HIS237
+```
+
+De novo protocol:
+
+```powershell
+enzypilot run-denovo `
+  --motif-pdb data/5xjh.pdb `
+  --motif-residues SER160,ASP206,HIS237 `
+  --objective enzyme_scaffold `
+  --out-dir outputs/denovo_demo
+```
+
+Benchmark:
+
+```powershell
+enzypilot benchmark --dssp off --out-dir outputs/benchmark
+```
+
+Web application:
+
+```powershell
 streamlit run app.py
 ```
 
-`python -m src.utils` downloads `data/5xjh.pdb` from RCSB if it is not already present.
+## Scoring modes
 
-To run tests:
+### `structure_v2` (default)
+
+The default active-site safeguards use minimum heavy-atom distance:
+
+- at or below 5 Angstrom: protected/high risk
+- 5 to 10 Angstrom: caution
+- at or below 5 Angstrom from another protein chain: excluded by default
+- at or below 4 Angstrom from a hetero atom: warning only
+
+The score combines active-site distance, relative SASA, B-factor-derived
+rigidity, and a simple GLY/PRO/CYS safety term. Weights depend on the selected
+objective and are recorded in `trace.json`.
+
+### `baseline`
+
+The baseline reproduces the earlier C-alpha distance and neighbour-density
+heuristic. It is retained for comparison and benchmark ablation, not because
+it is scientifically preferred.
+
+## Scientific boundaries
+
+EnzyPilot does not estimate:
+
+- folding delta-delta-G or melting temperature
+- catalytic rate, Michaelis constant, or binding affinity
+- expression yield, aggregation, or experimental solubility
+- mutation epistasis
+- wet-lab outcome
+
+SASA, B-factor, distance, and DSSP are structural descriptors, not performance
+predictions. Interface detection is geometric and does not establish the
+biological assembly. Hetero-atom proximity does not establish ligand
+relevance or metal coordination.
+
+See [SCIENTIFIC_LIMITATIONS.md](SCIENTIFIC_LIMITATIONS.md) for the complete
+statement.
+
+## Development
 
 ```powershell
+ruff check .
 pytest
+pytest --cov=enzypilot --cov-report=term-missing --cov-fail-under=80
 ```
 
-For submission and review notes, see `SUBMISSION_CHECKLIST.md`, `DEMO_WALKTHROUGH.md`, and `REVIEWER_GUIDE.md`.
+CI runs Ruff and the test suite on Windows and Linux with Python 3.11 and
+3.13.
 
-## Reproducibility Notes
+## Literature panel
 
-- Recommended runtime: Python 3.11 in a conda environment.
-- The deterministic workflow does not require an LLM API key.
-- The PETase case metadata is stored in `data/petase_metadata.json`.
-- The PDB input is `data/5xjh.pdb`; if the file already exists, the downloader reuses it.
-- Candidate selection uses fixed thresholds in `app.py`: 8.0 A protected radius, 14.0 A caution radius, and 12 maximum candidates.
-- The JSON trace records the input goal, metadata, active-site residues, thresholds, candidate labels, warnings, and limitations.
+- IsPETase / FAST-PETase:
+  [Nature 2022](https://www.nature.com/articles/s41586-022-04599-z)
+- PHL7:
+  [Nature Communications 2023](https://www.nature.com/articles/s41467-023-37415-x)
+- LCC:
+  [Nature 2020](https://www.nature.com/articles/s41586-020-2149-4)
+- Rhizomucor miehei lipase:
+  [Applied and Environmental Microbiology](https://journals.asm.org/doi/10.1128/AEM.02129-17)
 
-## Example Input and Output
+The external lipase case is reported separately and is not pooled into the
+PET-hydrolase macro average.
 
-Example input goal:
+## License
 
-```text
-Improve thermostability while preserving catalytic activity
-```
-
-Protected catalytic triad:
-
-```text
-Ser160, Asp206, His237
-```
-
-Example output artifacts:
-
-- `outputs/candidate_mutations.csv`: candidate regions with distance, risk level, rationale, and validation flag.
-- `outputs/design_report.md`: cautious redesign planning report.
-- `outputs/trace.json`: structured trace of inputs, metadata, thresholds, candidate labels, warnings, and limitations.
-
-The app describes outputs as candidate regions for further validation, not validated mutations.
-
-## Project Structure
-
-```text
-Enzypilot-demo/
-|-- app.py
-|-- README.md
-|-- requirements.txt
-|-- .env.example
-|-- PROJECT_SPEC.md
-|-- data/
-|   |-- petase_metadata.json
-|   `-- 5xjh.pdb
-|-- src/
-|   |-- goal_parser.py
-|   |-- pdb_analyzer.py
-|   |-- mutation_planner.py
-|   |-- report_writer.py
-|   |-- llm_client.py
-|   `-- utils.py
-|-- outputs/
-|-- tests/
-`-- examples/
-```
-
-## Scientific Assumptions
-
-- Uses CA-distance to the active site as a simple structural approximation.
-- Uses PETase `5XJH` as the demonstration structure.
-- Protects the PETase catalytic triad: Ser160, Asp206, His237.
-- Treats residues near the active site as higher risk for catalytic disruption.
-- Treats farther residues as candidate regions only, not final mutation recommendations.
-
-## Future Work
-
-- Add FoldX/Rosetta stability scoring.
-- Add ColabFold mutant structure prediction.
-- Add docking-based substrate-binding risk checks.
-- Extend beyond PETase to other enzyme targets.
-
-## Limitations
-
-EnzyPilot is a planning demo, not a validated enzyme design platform. It does not estimate true enzyme kinetics, substrate binding, expression, solubility, or experimental thermostability. The current distance model is intentionally simple and should be used only to make the workflow traceable.
-
-Any candidate region produced by this demo requires expert structural review, computational follow-up, and wet-lab validation before making scientific or engineering claims.
+MIT

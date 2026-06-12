@@ -72,14 +72,17 @@ def get_residue_ca_coordinates(structure: Any, chain_id: str) -> pd.DataFrame:
 
         residue_name = residue.get_resname().strip()
         residue_number = int(residue.id[1])
+        insertion_code = str(residue.id[2]).strip()
         ca_coord = residue["CA"].coord
+        suffix = f"^{insertion_code}" if insertion_code else ""
 
         rows.append(
             {
                 "chain_id": chain_id,
                 "residue_name": residue_name,
                 "residue_number": residue_number,
-                "residue_label": f"{residue_name}{residue_number}",
+                "insertion_code": insertion_code,
+                "residue_label": f"{residue_name}{residue_number}{suffix}",
                 "x": float(ca_coord[0]),
                 "y": float(ca_coord[1]),
                 "z": float(ca_coord[2]),
@@ -92,6 +95,7 @@ def get_residue_ca_coordinates(structure: Any, chain_id: str) -> pd.DataFrame:
             "chain_id",
             "residue_name",
             "residue_number",
+            "insertion_code",
             "residue_label",
             "x",
             "y",

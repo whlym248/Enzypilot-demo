@@ -1,7 +1,10 @@
 streamlit
 biopython
+numpy
 pandas
+plotly
 requests
 python-dotenv
-openai
 pytest
+pytest-cov
+ruff

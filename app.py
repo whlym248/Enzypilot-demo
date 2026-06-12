@@ -1,228 +1,355 @@
-"""Streamlit entry point for EnzyPilot.
+"""Unified Streamlit interface for EnzyPilot 0.3."""
 
-This demo is a traceable workflow planner for enzyme redesign tasks. It does
-not perform or claim experimentally validated enzyme design.
-"""
+from __future__ import annotations
 
+import io
+import tempfile
+import zipfile
 from pathlib import Path
 
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
-from src.goal_parser import parse_goal
-from src.mutation_planner import plan_candidate_regions
-from src.pdb_analyzer import analyze_pdb
-from src.report_writer import (
-    build_trace,
-    build_validation_plan,
-    generate_markdown_report,
-    save_outputs,
-)
-from src.utils import DATA_DIR, OUTPUTS_DIR, download_pdb, load_json
+from enzypilot.benchmark import BenchmarkConfig, run_benchmark
+from enzypilot.denovo import DenovoConfig, run_denovo
+from enzypilot.pipeline import RunConfig, run_pipeline
+from enzypilot.structure import available_chains
+from src.pdb_analyzer import load_structure
 
 
-DEFAULT_GOAL = "Improve thermostability while preserving catalytic activity"
-METADATA_PATH = DATA_DIR / "petase_metadata.json"
-PROTECT_RADIUS = 8.0
-CAUTION_RADIUS = 14.0
-MAX_CANDIDATES = 12
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEMO_PDB = PROJECT_ROOT / "data" / "5xjh.pdb"
 
 
-def _active_site_numbers(metadata: dict) -> list[int]:
-    """Return active-site residue numbers from metadata."""
-    return [
-        int(residue["number"])
-        for residue in metadata.get("active_site_residues", [])
-    ]
+def _new_run_dir(prefix: str) -> Path:
+    return Path(tempfile.mkdtemp(prefix=f"enzypilot-{prefix}-"))
 
 
-def _active_site_labels(metadata: dict) -> str:
-    """Return a readable catalytic-residue label string."""
-    labels = [
-        residue["label"]
-        for residue in metadata.get("active_site_residues", [])
-    ]
-    return ", ".join(labels)
+def _uploaded_pdb(uploaded: object, run_dir: Path) -> Path:
+    path = run_dir / "uploaded.pdb"
+    path.write_bytes(uploaded.getvalue())
+    return path
 
 
-def _render_risk_explanation() -> None:
-    """Show concise risk-level definitions used by the planner."""
-    st.subheader("Risk Level Notes")
-    st.markdown(
-        """
-- **protected:** catalytic triad residues; excluded from candidate regions.
-- **high:** within the protected radius of the active site; excluded from candidate regions.
-- **medium:** moderate CA-distance from the active site; requires careful review.
-- **lower:** farther from the active site by CA-distance approximation; may be shown as a candidate region for further validation.
-        """.strip()
+def _zip_paths(paths: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in paths.values():
+            candidate = Path(path)
+            if candidate.exists() and candidate.is_file():
+                archive.write(candidate, candidate.name)
+    return buffer.getvalue()
+
+
+def _chain_choices(pdb_path: Path) -> list[str]:
+    try:
+        return available_chains(load_structure(str(pdb_path)))
+    except Exception:
+        return ["A"]
+
+
+def _download_artifacts(paths: dict[str, str], key_prefix: str) -> None:
+    st.download_button(
+        "Download all artefacts (.zip)",
+        data=_zip_paths(paths),
+        file_name=f"{key_prefix}_artefacts.zip",
+        mime="application/zip",
+        key=f"{key_prefix}-zip",
+    )
+    columns = st.columns(min(len(paths), 3))
+    for index, (label, path) in enumerate(paths.items()):
+        candidate = Path(path)
+        if not candidate.exists() or not candidate.is_file():
+            continue
+        columns[index % len(columns)].download_button(
+            label.replace("_", " ").title(),
+            data=candidate.read_bytes(),
+            file_name=candidate.name,
+            key=f"{key_prefix}-{label}",
+        )
+
+
+def _mutation_tab() -> None:
+    st.subheader("Mutation-position planning")
+    st.caption(
+        "Ranks residue positions for expert review. It does not propose a "
+        "specific amino-acid substitution or predict experimental success."
     )
 
+    source = st.radio(
+        "Structure source",
+        ["Bundled PETase demo", "PDB ID", "Upload PDB"],
+        horizontal=True,
+        key="mutation-source",
+    )
+    uploaded = None
+    pdb_value = str(DEMO_PDB)
+    if source == "PDB ID":
+        pdb_value = st.text_input("PDB ID", "5XJH", key="mutation-pdb-id")
+    elif source == "Upload PDB":
+        uploaded = st.file_uploader(
+            "Upload a PDB file",
+            type=["pdb"],
+            key="mutation-upload",
+        )
 
-def _render_validation_plan(validation_plan: list[dict[str, str]]) -> None:
-    """Show the cautious validation plan."""
-    st.subheader("Validation Plan Placeholder")
-    st.dataframe(
-        pd.DataFrame(validation_plan),
-        hide_index=True,
-        use_container_width=True,
+    if source == "Bundled PETase demo":
+        chain_options = _chain_choices(DEMO_PDB)
+        chain = st.selectbox("Chain", chain_options, key="mutation-chain-demo")
+    elif source == "Upload PDB" and uploaded is not None:
+        preview_dir = _new_run_dir("upload-preview")
+        preview_path = _uploaded_pdb(uploaded, preview_dir)
+        chain_options = _chain_choices(preview_path)
+        chain = st.selectbox("Chain", chain_options, key="mutation-chain-upload")
+        st.caption(f"Detected chains: {', '.join(chain_options)}")
+    else:
+        chain = st.text_input(
+            "Chain",
+            "A",
+            help="The selected PDB ID is validated when the analysis starts.",
+            key="mutation-chain-id",
+        )
+    active_site = st.text_input(
+        "Protected active-site residues",
+        "SER160,ASP206,HIS237",
+        help="Use SER160^A when a PDB insertion code is required.",
+    )
+    left, right = st.columns(2)
+    objective = left.selectbox(
+        "Objective",
+        ["thermostability", "activity_preservation", "solubility", "general"],
+    )
+    scoring_version = right.selectbox(
+        "Scoring version",
+        ["structure_v2", "baseline"],
+    )
+    dssp = left.selectbox("DSSP", ["auto", "off", "required"])
+    allow_interface = right.checkbox("Allow chain-interface candidates")
+    max_candidates = st.slider("Maximum candidates", 1, 50, 12)
+
+    if st.button("Run mutation analysis", type="primary"):
+        run_dir = _new_run_dir("mutation")
+        try:
+            if source == "Upload PDB":
+                if uploaded is None:
+                    raise ValueError("Upload a PDB file before running.")
+                pdb_value = str(_uploaded_pdb(uploaded, run_dir))
+            result = run_pipeline(
+                RunConfig(
+                    pdb=pdb_value,
+                    active_site=active_site,
+                    objective=objective,
+                    chain=chain,
+                    enzyme_name="User target",
+                    max_candidates=max_candidates,
+                    out_dir=str(run_dir / "outputs"),
+                    data_dir=str(run_dir / "data"),
+                    scoring_version=scoring_version,
+                    dssp=dssp,
+                    allow_interface_candidates=allow_interface,
+                )
+            )
+        except Exception as exc:
+            st.error(str(exc))
+            return
+
+        st.session_state["mutation-result"] = result
+
+    result = st.session_state.get("mutation-result")
+    if result is None:
+        return
+
+    metric_columns = st.columns(3)
+    metric_columns[0].metric("Residues analysed", result.summary["n_residues_analysed"])
+    metric_columns[1].metric("Candidates", result.summary["n_candidates"])
+    metric_columns[2].metric(
+        "Scoring",
+        result.residues[0]["scoring_version"] if result.residues else "n/a",
     )
 
-
-def _render_download_buttons(saved_paths: dict[str, str]) -> None:
-    """Render download buttons for saved EnzyPilot artifacts."""
-    st.subheader("Download Outputs")
-
-    candidate_path = Path(saved_paths["candidate_csv"])
-    report_path = Path(saved_paths["markdown_report"])
-    trace_path = Path(saved_paths["json_trace"])
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.download_button(
-            "Download candidate_mutations.csv",
-            data=candidate_path.read_bytes(),
-            file_name="candidate_mutations.csv",
-            mime="text/csv",
+    candidates = pd.DataFrame(result.candidates)
+    if candidates.empty:
+        st.info("No candidate positions passed the current safeguards.")
+    else:
+        st.dataframe(
+            candidates[
+                [
+                    "residue_label",
+                    "candidate_score",
+                    "strategy_label",
+                    "heavy_atom_distance_to_active_site",
+                    "relative_sasa",
+                    "feature_warnings",
+                ]
+            ],
+            hide_index=True,
+            width="stretch",
         )
-    with col2:
-        st.download_button(
-            "Download design_report.md",
-            data=report_path.read_text(encoding="utf-8"),
-            file_name="design_report.md",
-            mime="text/markdown",
+        st.plotly_chart(
+            px.scatter(
+                candidates,
+                x="heavy_atom_distance_to_active_site",
+                y="candidate_score",
+                color="strategy_label",
+                hover_name="residue_label",
+                title="Candidate score versus active-site distance",
+            ),
+            width="stretch",
         )
-    with col3:
-        st.download_button(
-            "Download trace.json",
-            data=trace_path.read_text(encoding="utf-8"),
-            file_name="trace.json",
-            mime="application/json",
+
+    residues = pd.DataFrame(result.residues)
+    if not residues.empty:
+        residues["display_group"] = residues["editable"].map(
+            {True: "eligible", False: "protected/risk"}
         )
+        st.plotly_chart(
+            px.scatter_3d(
+                residues,
+                x="x",
+                y="y",
+                z="z",
+                color="display_group",
+                hover_name="residue_label",
+                title="Residue C-alpha map",
+            ),
+            width="stretch",
+        )
+    _download_artifacts(result.paths, "mutation")
+
+
+def _denovo_tab() -> None:
+    st.subheader("De novo protocol generator")
+    st.caption(
+        "Validates a motif and writes dry-run RFdiffusion/ProteinMPNN plans. "
+        "No backbone, sequence, or structure is generated."
+    )
+    uploaded = st.file_uploader("Motif PDB", type=["pdb"], key="denovo-upload")
+    use_demo = st.checkbox("Use bundled PETase structure", value=True)
+    chain = st.text_input("Motif chain", "A")
+    motif = st.text_input("Motif residues", "SER160,ASP206,HIS237")
+    scaffold = st.text_input("Scaffold length", "120-180")
+    designs = st.number_input("Backbone plans", 1, 100, 8)
+
+    if st.button("Generate de novo protocol"):
+        run_dir = _new_run_dir("denovo")
+        try:
+            if use_demo:
+                pdb_path = DEMO_PDB
+            elif uploaded is not None:
+                pdb_path = _uploaded_pdb(uploaded, run_dir)
+            else:
+                raise ValueError("Upload a motif PDB or select the bundled demo.")
+            result = run_denovo(
+                DenovoConfig(
+                    motif_pdb=str(pdb_path),
+                    motif_residues=motif,
+                    chain=chain,
+                    scaffold_length=scaffold,
+                    num_designs=int(designs),
+                    out_dir=str(run_dir / "outputs"),
+                    dry_run=True,
+                )
+            )
+        except Exception as exc:
+            st.error(str(exc))
+            return
+        st.session_state["denovo-result"] = result
+
+    result = st.session_state.get("denovo-result")
+    if result is None:
+        return
+    st.success("Motif validated and protocol files generated.")
+    status = pd.DataFrame(
+        [
+            {
+                "tool": "RFdiffusion",
+                "available": result.summary["rfdiffusion_available"],
+                "executed": result.rfdiffusion["executed"],
+            },
+            {
+                "tool": "ProteinMPNN",
+                "available": result.summary["proteinmpnn_available"],
+                "executed": result.proteinmpnn["executed"],
+            },
+        ]
+    )
+    st.dataframe(status, hide_index=True)
+    st.code(Path(result.paths["protocol"]).read_text(encoding="utf-8"), language="markdown")
+    _download_artifacts(result.paths, "denovo")
+
+
+def _benchmark_tab() -> None:
+    st.subheader("Literature position-recovery benchmark")
+    st.caption(
+        "Compares baseline and structure_v2 rankings. Experimental effect "
+        "sizes from different papers are not pooled."
+    )
+    st.warning(
+        "The first run downloads public PDB structures and may take several minutes."
+    )
+    dssp = st.selectbox("Benchmark DSSP policy", ["auto", "off", "required"])
+    if st.button("Run literature benchmark"):
+        run_dir = _new_run_dir("benchmark")
+        try:
+            result = run_benchmark(
+                BenchmarkConfig(
+                    out_dir=str(run_dir / "outputs"),
+                    data_dir=str(run_dir / "data"),
+                    dssp=dssp,
+                )
+            )
+        except Exception as exc:
+            st.error(str(exc))
+            return
+        st.session_state["benchmark-result"] = result
+
+    result = st.session_state.get("benchmark-result")
+    if result is None:
+        return
+    st.metric(
+        "PET-hydrolase macro recall@20",
+        result.summary["pet_macro_recall_at_20"],
+    )
+    frame = pd.DataFrame(result.rows)
+    st.dataframe(frame, hide_index=True, width="stretch")
+    chart_data = frame[
+        (frame["status"] == "ok") & frame["recall_at_20"].notna()
+    ]
+    if not chart_data.empty:
+        st.plotly_chart(
+            px.bar(
+                chart_data,
+                x="target_id",
+                y="recall_at_20",
+                color="scoring_version",
+                barmode="group",
+            ),
+            width="stretch",
+        )
+    _download_artifacts(result.paths, "benchmark")
 
 
 def main() -> None:
-    st.set_page_config(page_title="EnzyPilot", page_icon="EP", layout="wide")
-
-    st.title("EnzyPilot: Traceable Enzyme Redesign Planning Agent")
+    st.set_page_config(page_title="EnzyPilot 0.3", page_icon="EP", layout="wide")
+    st.title("EnzyPilot 0.3")
     st.warning(
-        "This demo generates redesign hypotheses for further validation; "
-        "it does not produce experimentally validated enzyme designs."
+        "Planning and protocol-generation software only. Outputs are not "
+        "validated enzyme designs or experimental predictions."
     )
-
-    st.caption(
-        "PETase demo workflow using structured metadata, local PDB analysis, "
-        "and deterministic candidate-region planning."
-    )
-
-    goal_text = st.text_area("Redesign goal", DEFAULT_GOAL, height=100)
-    run_demo = st.button("Run EnzyPilot Demo", type="primary")
-
-    if not run_demo:
-        st.info("Click **Run EnzyPilot Demo** to load metadata, analyze PDB 5XJH, and generate candidate regions for further validation.")
-        return
-
-    try:
-        with st.spinner("Running EnzyPilot demo workflow..."):
-            metadata = load_json(METADATA_PATH)
-            pdb_id = metadata["pdb_id"]
-            chain_id = metadata.get("chain_id", "A")
-            active_site_numbers = _active_site_numbers(metadata)
-            active_site_labels = _active_site_labels(metadata)
-
-            pdb_path = DATA_DIR / f"{pdb_id.lower()}.pdb"
-            resolved_pdb_path = download_pdb(pdb_id, str(pdb_path))
-
-            parsed_goal = parse_goal(
-                enzyme_name=metadata["enzyme_name"],
-                goal_text=goal_text,
-                constraints_text=(
-                    f"Preserve catalytic activity and protect active site residues: "
-                    f"{active_site_labels}."
-                ),
-            )
-            residue_df = analyze_pdb(
-                pdb_path=resolved_pdb_path,
-                chain_id=chain_id,
-                active_site_numbers=active_site_numbers,
-            )
-            parameters = {
-                "objective": "thermostability",
-                "protect_radius": PROTECT_RADIUS,
-                "caution_radius": CAUTION_RADIUS,
-                "max_candidates": MAX_CANDIDATES,
-                "distance_method": "minimum CA-to-CA distance to active-site residues",
-            }
-            candidates_df = plan_candidate_regions(
-                residue_df=residue_df,
-                active_site_numbers=active_site_numbers,
-                objective=parameters["objective"],
-                protect_radius=PROTECT_RADIUS,
-                caution_radius=CAUTION_RADIUS,
-                max_candidates=MAX_CANDIDATES,
-            )
-            validation_plan = build_validation_plan()
-            report_md = generate_markdown_report(
-                parsed_goal=parsed_goal,
-                metadata=metadata,
-                candidates_df=candidates_df,
-                validation_plan=validation_plan,
-            )
-            trace_dict = build_trace(
-                parsed_goal=parsed_goal,
-                metadata=metadata,
-                candidates_df=candidates_df,
-                parameters=parameters,
-            )
-
-            try:
-                saved_paths = save_outputs(
-                    report_md=report_md,
-                    trace_dict=trace_dict,
-                    candidates_df=candidates_df,
-                    output_dir=str(OUTPUTS_DIR),
-                )
-            except Exception as exc:
-                st.error(f"Saving EnzyPilot outputs failed: {exc}")
-                return
-
-        st.success("Demo workflow completed.")
-
-        left, right = st.columns([1, 1])
-
-        with left:
-            st.subheader("Parsed Goal")
-            st.json(parsed_goal)
-
-        with right:
-            st.subheader("Protected Catalytic Residues")
-            st.dataframe(
-                pd.DataFrame(metadata["active_site_residues"]),
-                hide_index=True,
-                use_container_width=True,
-            )
-
-        st.subheader("Candidate Regions for Further Validation")
-        if candidates_df.empty:
-            st.info("No lower-risk candidate regions were selected by the current deterministic filters.")
-        else:
-            st.dataframe(candidates_df, hide_index=True, use_container_width=True)
-
-        _render_risk_explanation()
-        _render_validation_plan(validation_plan)
-
-        st.subheader("Saved Output Files")
-        st.json(saved_paths)
-        _render_download_buttons(saved_paths)
-
-        st.subheader("Limitations")
-        for limitation in metadata.get("limitations", []):
-            st.markdown(f"- {limitation}")
+    with st.expander("中文说明"):
         st.markdown(
-            "- Candidate residues are planning hypotheses only and are not final mutation recommendations."
+            "本工具用于酶工程候选位置筛选和流程规划，不会预测实验结果，"
+            "也不会自动生成经过验证的突变。所有输出都需要结构审查、"
+            "专业计算和湿实验验证。"
         )
-
-    except Exception as exc:
-        st.error(f"EnzyPilot demo failed: {exc}")
+    mutation, denovo, benchmark = st.tabs(["Mutation", "De Novo", "Benchmark"])
+    with mutation:
+        _mutation_tab()
+    with denovo:
+        _denovo_tab()
+    with benchmark:
+        _benchmark_tab()
 
 
 if __name__ == "__main__":
