@@ -1,4 +1,4 @@
-# EnzyPilot 0.3
+# EnzyPilot 0.4
 
 EnzyPilot is a local, deterministic enzyme-engineering planning toolkit. It
 combines interpretable residue-level structural features, conservative safety
@@ -9,6 +9,9 @@ position-recovery benchmark.
 > experimental success, generate a proven mutation, or replace expert review.
 
 [中文快速上手](README_zh.md)
+
+The current product boundary, competitor map, resolved findings, residual
+risks, and release gates are documented in [AUDIT_0.4.md](AUDIT_0.4.md).
 
 ## Capabilities
 
@@ -32,6 +35,13 @@ The default `structure_v2` scorer calculates:
 - distance to hetero atoms, ligands, and metals
 - optional DSSP secondary structure and RSA
 
+Each run records the structure SHA-256, detected/overridden structure type,
+software versions, and feature degradation in `trace.json`. Experimental PDB
+B-factors are treated as flexibility descriptors. For predicted structures,
+the same PDB field is treated as pLDDT-like coordinate confidence and is not
+used as a rigidity score. If the structure type is unknown, rigidity scoring
+is disabled rather than guessed.
+
 The output contains candidate **positions** and review strategy labels such as
 `surface_charge_review` and `core_packing_review`. It does not select a
 specific amino-acid replacement.
@@ -39,14 +49,23 @@ specific amino-acid replacement.
 ### De novo dry-run
 
 `enzypilot run-denovo` validates motif residues against a local PDB and writes
-RFdiffusion-style, ProteinMPNN-style, and validation planning artefacts.
-External design tools are detected but never executed in this release.
+an RFdiffusion motif-scaffolding command contract, a blocked ProteinMPNN plan,
+and a validation checklist. ProteinMPNN fixed-position JSONL cannot be
+finalised until RFdiffusion `.trb` residue mappings exist. External tools are
+detected but never executed in this release.
 
 ### Literature benchmark
 
-`enzypilot benchmark` compares the baseline and structure_v2 rankings on a
-curated panel. It reports recall@5/10/20, MRR, rank percentile, protection
-exclusion rate, random-baseline enrichment, and feature ablations.
+`enzypilot benchmark` compares baseline and structure_v2 rankings on a curated
+panel. It reports three distinct views of ranking quality:
+
+- raw metrics before safety filters
+- safety-filtered metrics against all literature labels
+- conditional metrics among labels that remain eligible under the safeguards
+
+The benchmark also reports MRR, rank percentile, safety-conflict rate,
+random-baseline enrichment, failure counts, completeness, and feature
+ablations. Any failed target makes the CLI return a non-zero exit status.
 
 Only clearly mapped, beneficial single-point records contribute to the main
 metrics. Combination designs and unresolved numbering remain in the evidence
@@ -59,15 +78,18 @@ not a validated mutation-recovery model.
 
 ### Unified web application
 
-The Streamlit app provides three tabs:
+The Streamlit app exposes three maturity levels:
 
-- Mutation
-- De Novo
-- Benchmark
+- **Plan**: mutation-position triage
+- **Evidence**: bundled and locally regenerated benchmark results
+- **Experimental**: dry-run de novo protocol contracts
 
-It supports PDB upload, PDB IDs, interactive Plotly charts, dry-run protocol
-preview, benchmark comparisons, and ZIP downloads. Runtime artefacts are
-written to temporary directories rather than the repository.
+It supports PDB upload, PDB IDs, explicit structure semantics, a safeguard
+audit trail, candidate-aware 3D context, protocol blockers, benchmark layer
+selection, and ZIP downloads. Input fingerprints hide stale results after any
+parameter change. One disposable directory is used per web session.
+
+Current interface captures are available in [`screenshots/`](screenshots/).
 
 ## Installation
 
@@ -99,6 +121,7 @@ enzypilot run `
   --active-site SER160,ASP206,HIS237 `
   --objective thermostability `
   --scoring-version structure_v2 `
+  --structure-kind auto `
   --dssp auto `
   --out-dir outputs/demo_v2
 ```
@@ -142,9 +165,10 @@ The default active-site safeguards use minimum heavy-atom distance:
 - at or below 5 Angstrom from another protein chain: excluded by default
 - at or below 4 Angstrom from a hetero atom: warning only
 
-The score combines active-site distance, relative SASA, B-factor-derived
-rigidity, and a simple GLY/PRO/CYS safety term. Weights depend on the selected
-objective and are recorded in `trace.json`.
+For experimental structures, the score combines active-site distance,
+relative SASA, B-factor-derived rigidity, and a simple GLY/PRO/CYS safety
+term. Rigidity is disabled for predicted or semantically unknown structures.
+Weights and disabled features are recorded in `trace.json`.
 
 ### `baseline`
 
@@ -173,9 +197,9 @@ statement.
 ## Development
 
 ```powershell
-ruff check .
-pytest
-pytest --cov=enzypilot --cov-report=term-missing --cov-fail-under=80
+python -m ruff check .
+python -m pytest
+python -m pytest --cov=enzypilot --cov-report=term-missing --cov-fail-under=80
 ```
 
 CI runs Ruff and the test suite on Windows and Linux with Python 3.11 and

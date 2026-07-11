@@ -44,7 +44,11 @@ def first_model(structure: Any) -> Any:
 
 
 def available_chains(structure: Any) -> list[str]:
-    return [str(chain.id) for chain in first_model(structure)]
+    return [
+        str(chain.id)
+        for chain in first_model(structure)
+        if any(is_aa(residue, standard=True) and "CA" in residue for residue in chain)
+    ]
 
 
 def load_pdb_with_chain(pdb_path: str, chain_id: str) -> tuple[Any, Any]:

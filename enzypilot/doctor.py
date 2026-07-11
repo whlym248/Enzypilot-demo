@@ -9,8 +9,18 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+from . import __version__
 
-DEPENDENCIES = ("biopython", "pandas", "streamlit", "plotly")
+
+DEPENDENCIES = {
+    "biopython": "Bio",
+    "numpy": "numpy",
+    "pandas": "pandas",
+    "plotly": "plotly",
+    "python-dotenv": "dotenv",
+    "requests": "requests",
+    "streamlit": "streamlit",
+}
 EXECUTABLES = {
     "dssp": ("mkdssp", "dssp"),
     "rfdiffusion": ("run_inference.py", "rfdiffusion", "RFdiffusion"),
@@ -20,13 +30,13 @@ EXECUTABLES = {
 
 def collect_diagnostics() -> dict[str, Any]:
     packages: dict[str, dict[str, Any]] = {}
-    for package in DEPENDENCIES:
+    for package, module in DEPENDENCIES.items():
         try:
             package_version = version(package)
             available = True
         except PackageNotFoundError:
             package_version = None
-            available = importlib.util.find_spec(package) is not None
+            available = importlib.util.find_spec(module) is not None
         packages[package] = {
             "available": available,
             "version": package_version,
@@ -49,6 +59,7 @@ def collect_diagnostics() -> dict[str, Any]:
         }
 
     return {
+        "enzypilot_version": __version__,
         "python": {
             "version": platform.python_version(),
             "executable": sys.executable,
@@ -62,7 +73,7 @@ def collect_diagnostics() -> dict[str, Any]:
 
 def render_diagnostics(data: dict[str, Any]) -> str:
     lines = [
-        "EnzyPilot doctor",
+        f"EnzyPilot doctor {data['enzypilot_version']}",
         f"Python: {data['python']['version']} ({data['python']['executable']})",
         f"Platform: {data['platform']}",
         "",

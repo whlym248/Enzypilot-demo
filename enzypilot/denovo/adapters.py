@@ -13,6 +13,8 @@ exposes dry-run on the CLI; "real" execution is gated for future work.
 
 from __future__ import annotations
 
+import json
+import shlex
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -43,6 +45,7 @@ class AdapterPlan:
     config_kind: str | None
     executed: bool
     execution_skipped_reason: str | None
+    contract_status: str = "planned"
     artifacts: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -54,6 +57,7 @@ class AdapterPlan:
             "config_kind": self.config_kind,
             "executed": self.executed,
             "execution_skipped_reason": self.execution_skipped_reason,
+            "contract_status": self.contract_status,
             "artifacts": dict(self.artifacts),
         }
 
@@ -124,6 +128,8 @@ class RFdiffusionAdapter(_AdapterBase):
     ) -> AdapterPlan:
         status = self.detect()
 
+        backbones_dir = out_dir / "planned_rfdiffusion_backbones"
+        output_prefix = f"{backbones_dir.as_posix()}/design"
         config = build_rfdiffusion_config(
             motif_pdb_path=motif_pdb_path,
             motif_residues=motif_residues,
@@ -132,17 +138,24 @@ class RFdiffusionAdapter(_AdapterBase):
             num_designs=num_designs,
             objective=objective,
             flank_residues=flank_residues,
+            output_prefix="planned_rfdiffusion_backbones/design",
         )
         config_path = out_dir / "rfdiffusion_config.yaml"
         config_path.write_text(render_yaml(config), encoding="utf-8")
 
-        backbones_dir = out_dir / "planned_rfdiffusion_backbones"
+        contig = config["contigmap"]["contigs"][0]
         command = [
             status.executable or "run_inference.py",
-            f"--config-name={config_path.name}",
-            f"inference.output_prefix={backbones_dir.as_posix()}/design",
+            "--config-name=base",
+            f"inference.input_pdb={motif_pdb_path}",
+            f"inference.output_prefix={output_prefix}",
             f"inference.num_designs={num_designs}",
+            f"contigmap.contigs=[{contig}]",
+            f"contigmap.length={scaffold_length.as_string()}",
         ]
+        checkpoint = config["inference"].get("ckpt_override_path")
+        if checkpoint:
+            command.append(f"inference.ckpt_override_path={checkpoint}")
 
         return AdapterPlan(
             adapter=self.name,
@@ -152,6 +165,7 @@ class RFdiffusionAdapter(_AdapterBase):
             config_kind="yaml",
             executed=False,
             execution_skipped_reason=_no_execute_reason(dry_run, status),
+            contract_status="ready_after_upstream_install_validation",
             artifacts={
                 "config": str(config_path),
                 "planned_output_dir": str(backbones_dir),
@@ -192,21 +206,23 @@ class ProteinMPNNAdapter(_AdapterBase):
             temperature=temperature,
         )
         plan_path = out_dir / "proteinmpnn_plan.json"
-        import json as _json
-
         plan_path.write_text(
-            _json.dumps(plan, indent=2),
+            json.dumps(plan, indent=2),
             encoding="utf-8",
         )
 
         sequences_dir = out_dir / "planned_proteinmpnn_sequences"
+        parsed_path = out_dir / "parsed_backbones.jsonl"
+        assigned_path = out_dir / "assigned_chains.jsonl"
+        fixed_path = out_dir / "fixed_positions.jsonl"
         command = [
             status.executable or "protein_mpnn_run.py",
-            f"--pdb_path_chains={chain}",
+            f"--jsonl_path={parsed_path.as_posix()}",
+            f"--chain_id_jsonl={assigned_path.as_posix()}",
+            f"--fixed_positions_jsonl={fixed_path.as_posix()}",
             f"--num_seq_per_target={num_seq_per_backbone}",
             f"--sampling_temp={temperature}",
             f"--out_folder={sequences_dir.as_posix()}",
-            f"--fixed_positions_jsonl={plan_path.as_posix()}",
         ]
 
         return AdapterPlan(
@@ -216,10 +232,17 @@ class ProteinMPNNAdapter(_AdapterBase):
             config_path=str(plan_path),
             config_kind="json",
             executed=False,
-            execution_skipped_reason=_no_execute_reason(dry_run, status),
+            execution_skipped_reason=(
+                "requires RFdiffusion backbone and .trb residue mappings before "
+                "fixed-position JSONL can be generated"
+            ),
+            contract_status="blocked_on_rfdiffusion_residue_mapping",
             artifacts={
                 "plan": str(plan_path),
                 "planned_output_dir": str(sequences_dir),
+                "parsed_backbones_jsonl": str(parsed_path),
+                "assigned_chains_jsonl": str(assigned_path),
+                "fixed_positions_jsonl": str(fixed_path),
             },
         )
 
@@ -279,6 +302,7 @@ class ValidationAdapter(_AdapterBase):
             config_kind="markdown",
             executed=False,
             execution_skipped_reason=_no_execute_reason(dry_run, status),
+            contract_status="informational_checklist",
             artifacts={
                 "validation_plan": str(plan_doc_path),
                 "tool_availability": _json_string(status_per_tool),
@@ -316,3 +340,8 @@ def _json_string(value: Any) -> str:
     import json
 
     return json.dumps(value, sort_keys=True, default=str)
+
+
+def render_command(command: list[str]) -> str:
+    """Render an upstream Linux command without losing path or contig quoting."""
+    return shlex.join(command)

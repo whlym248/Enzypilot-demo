@@ -23,11 +23,10 @@ PROFILES: dict[str, ObjectiveProfile] = {
     "thermostability": {
         "name": "thermostability",
         "description": (
-            "One narrow surface-charge-tuning screen for thermostability. "
-            "Does NOT cover hydrophobic-core repacking, salt-bridge / "
-            "H-bond network reinforcement, helix-cap design, proline "
-            "introduction, or engineered disulfides — all common "
-            "thermostability levers the heuristic cannot see."
+            "Bias toward structurally distant, exposed positions and, for "
+            "experimental structures, lower B-factor percentiles. This is "
+            "not a stability predictor and does not model core repacking, "
+            "interaction networks, proline introduction, or disulfides."
         ),
         "weights": {
             "distance": 0.35,
@@ -40,11 +39,10 @@ PROFILES: dict[str, ObjectiveProfile] = {
     "activity_preservation": {
         "name": "activity_preservation",
         "description": (
-            "Maximise CA distance from the user-listed active-site residues. "
-            "This only protects the catalytic triad you pass in — it does "
-            "NOT auto-detect substrate-binding pockets, lid loops, "
-            "allosteric residues, or oligomeric interfaces. Pass those "
-            "residues via --active-site if you want them protected."
+            "Give the greatest score weight to distance from user-listed "
+            "active-site residues. The workflow does not auto-detect "
+            "substrate pockets, lid loops, or allosteric residues; list any "
+            "additional positions that require protection."
         ),
         "weights": {
             "distance": 0.60,
@@ -58,9 +56,9 @@ PROFILES: dict[str, ObjectiveProfile] = {
         "name": "solubility",
         "description": (
             "Bias toward surface-exposed residues. The current implementation "
-            "does NOT distinguish surface hydrophobic patches (real "
-            "aggregation hotspots) from surface charged residues, so it is a "
-            "blunt instrument for solubility tuning."
+            "does not quantify hydrophobic surface patches, aggregation, "
+            "expression, or experimental solubility, so this remains a coarse "
+            "position-review profile."
         ),
         "weights": {
             "distance": 0.20,
@@ -73,9 +71,9 @@ PROFILES: dict[str, ObjectiveProfile] = {
     "general": {
         "name": "general",
         "description": (
-            "Balanced default scoring when no specific objective is chosen. "
-            "Use this when you only want a neutral pre-screen for residues "
-            "well away from the active site."
+            "Balanced position-review profile for distance, exposure, "
+            "structure-dependent rigidity, and residue-class safeguards. "
+            "It has no calibrated experimental interpretation."
         ),
         "weights": {
             "distance": 0.40,

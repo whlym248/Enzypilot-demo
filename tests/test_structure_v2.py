@@ -1,11 +1,13 @@
+import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from enzypilot.pipeline import RunConfig, run_pipeline
+from enzypilot.provenance import detect_structure_kind, sha256_file
 from enzypilot.residue_input import parse_residue_list
-from enzypilot.structure import validate_residue_references
+from enzypilot.structure import available_chains, validate_residue_references
 from enzypilot.structural_features import compute_structure_features
 from src.pdb_analyzer import load_structure
 
@@ -100,6 +102,18 @@ def test_interface_and_hetero_distances_are_numeric(tmp_path):
     assert frame.loc[0, "min_distance_to_hetero"] == pytest.approx(1.0)
 
 
+def test_available_chains_omits_hetero_only_chains(tmp_path):
+    pdb = tmp_path / "chains.pdb"
+    pdb.write_text(
+        "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\n"
+        "TER\n"
+        "HETATM    2 ZN    ZN B 501       2.000   0.000   0.000  1.00 20.00          ZN\n"
+        "TER\nEND\n",
+        encoding="ascii",
+    )
+    assert available_chains(load_structure(str(pdb))) == ["A"]
+
+
 def test_structure_v2_pipeline_has_new_columns(tmp_path):
     result = run_pipeline(
         RunConfig(
@@ -151,3 +165,35 @@ def test_required_dssp_fails_cleanly_when_missing(tmp_path, monkeypatch):
                 out_dir=str(tmp_path / "result"),
             )
         )
+
+
+def test_predicted_structure_disables_bfactor_rigidity(tmp_path):
+    result = run_pipeline(
+        RunConfig(
+            pdb=str(DEMO_PDB),
+            active_site="SER160,ASP206,HIS237",
+            structure_kind="predicted",
+            dssp="off",
+            max_candidates=3,
+            out_dir=str(tmp_path / "predicted"),
+        )
+    )
+    trace = json.loads(
+        Path(result.paths["trace_json"]).read_text(encoding="utf-8")
+    )
+    assert trace["provenance"]["input_structure"]["sha256"] == sha256_file(DEMO_PDB)
+    assert trace["feature_provenance"]["bfactor_semantics"] == "plddt_confidence"
+    assert "rigidity" in trace["feature_provenance"]["disabled_scoring_features"]
+    assert all(item["rigidity_score"] is None for item in result.candidates)
+    limitations = Path(result.paths["limitations"]).read_text(encoding="utf-8")
+    assert "pLDDT values are confidence scores" in limitations
+
+
+def test_structure_kind_detection_uses_explicit_markers(tmp_path):
+    predicted = tmp_path / "predicted.pdb"
+    predicted.write_text(
+        "TITLE     ALPHAFOLD PREDICTED STRUCTURE\nEND\n",
+        encoding="ascii",
+    )
+    assert detect_structure_kind(predicted)[0] == "predicted"
+    assert detect_structure_kind(DEMO_PDB)[0] == "experimental"

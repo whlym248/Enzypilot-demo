@@ -1,5 +1,28 @@
 # Development Log — EnzyPilot 2.0 Upgrade
 
+## EnzyPilot 0.4 audit release
+
+Version 0.4 closes the main correctness and product-design findings from a
+full repository and UI audit:
+
+- fixed baseline candidate rendering when optional structure fields are null
+- made benchmark failures explicit and split raw, safety-filtered, and
+  eligible-only metrics
+- added input SHA-256, structure-source semantics, software versions, and
+  feature degradation to mutation traces
+- stopped interpreting predicted pLDDT values as experimental B-factor
+  rigidity
+- replaced invalid RFdiffusion chain-break contigs with motif-scaffolding
+  overrides and blocked ProteinMPNN until `.trb` mappings exist
+- reorganised Streamlit into Plan / Evidence / Experimental maturity levels,
+  with stale-result protection, a useful structure-context view, and an audit
+  trail
+- removed obsolete tracked runtime outputs and added a reproducible benchmark
+  snapshot
+
+The complete findings, product boundary, competitor map, and release gates are
+in `AUDIT_0.4.md`.
+
 ## EnzyPilot 0.3 upgrade
 
 Version 0.3 turns the earlier CLI prototype into an installable, tested

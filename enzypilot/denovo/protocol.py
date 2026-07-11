@@ -1,10 +1,8 @@
 """End-to-end de novo protocol generation.
 
-A run produces ONLY planning artefacts. No external tool is invoked
-unless the caller explicitly sets `dry_run=False` AND each adapter
-reports `available=True`. The current CLI only exposes `--dry-run` (the
-default); `--execute` is intentionally not wired so a user cannot
-accidentally launch a multi-hour design job from this thin demo.
+A run produces only planning artefacts. External execution is deliberately
+rejected until the generated-backbone residue-mapping step is implemented and
+the adapter contracts are validated against pinned upstream tool releases.
 """
 
 from __future__ import annotations
@@ -15,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .. import __version__
 from ..residue_input import parse_residue_list
 from ..structure import validate_residue_references
 from src.pdb_analyzer import load_structure
@@ -23,6 +22,7 @@ from .adapters import (
     ProteinMPNNAdapter,
     RFdiffusionAdapter,
     ValidationAdapter,
+    render_command,
 )
 from .configs import ScaffoldLengthRange
 from .validation import build_denovo_limitations
@@ -58,8 +58,8 @@ class DenovoConfig:
             raise ValueError(
                 f"num_seq_per_backbone must be > 0, got {self.num_seq_per_backbone}"
             )
-        if self.flank_residues < 0:
-            raise ValueError(f"flank_residues must be >= 0, got {self.flank_residues}")
+        if self.flank_residues <= 0:
+            raise ValueError(f"flank_residues must be > 0, got {self.flank_residues}")
         if not (0 < self.temperature <= 1.0):
             raise ValueError(
                 f"temperature must be in (0, 1], got {self.temperature}"
@@ -71,6 +71,10 @@ class DenovoConfig:
             )
         # validate scaffold length string early
         ScaffoldLengthRange.from_string(self.scaffold_length)
+        if not self.dry_run:
+            raise ValueError(
+                "External execution is not implemented; dry_run must remain true."
+            )
 
 
 @dataclass
@@ -92,8 +96,8 @@ def _build_protocol_markdown(
     mpnn_plan: AdapterPlan,
     val_plan: AdapterPlan,
 ) -> str:
-    rfd_command = " ".join(rfd_plan.command)
-    mpnn_command = " ".join(mpnn_plan.command)
+    rfd_command = render_command(rfd_plan.command)
+    mpnn_command = render_command(mpnn_plan.command)
 
     rfd_state = "available on PATH" if rfd_plan.status.available else "NOT found on PATH"
     mpnn_state = "available on PATH" if mpnn_plan.status.available else "NOT found on PATH"
@@ -126,19 +130,21 @@ def _build_protocol_markdown(
         "  ```",
         "",
         f"- Executed by this run: **{'YES' if rfd_plan.executed else 'NO'}**",
+        f"- Contract status: `{rfd_plan.contract_status}`",
         f"- Skipped because: {rfd_plan.execution_skipped_reason or 'n/a'}",
         "",
         "## Step 2 — Sequence design over motif-fixed backbones (ProteinMPNN-style)",
         "",
         f"- Tool: `{mpnn_plan.status.executable or 'protein_mpnn_run.py'}` — {mpnn_state}",
         f"- Plan file: `{mpnn_plan.config_path}`",
-        "- Planned command:",
+        "- Command template (blocked until residue mapping is complete):",
         "",
         "  ```bash",
         f"  {mpnn_command}",
         "  ```",
         "",
         f"- Executed by this run: **{'YES' if mpnn_plan.executed else 'NO'}**",
+        f"- Contract status: `{mpnn_plan.contract_status}`",
         f"- Skipped because: {mpnn_plan.execution_skipped_reason or 'n/a'}",
         "",
         "## Step 3 — Validation plan",
@@ -203,6 +209,11 @@ def run_denovo(config: DenovoConfig) -> DenovoResult:
         }
         for item in resolved_motif
     ]
+    if any(str(item["insertion_code"]) for item in motif_residues):
+        raise ValueError(
+            "De novo planning does not yet support motif insertion codes because "
+            "RFdiffusion-to-ProteinMPNN residue mapping would be ambiguous."
+        )
 
     if config.out_dir:
         out_dir = Path(config.out_dir)
@@ -283,11 +294,13 @@ def run_denovo(config: DenovoConfig) -> DenovoResult:
         "dry_run": config.dry_run,
         "rfdiffusion_available": rfd_plan.status.available,
         "proteinmpnn_available": mpnn_plan.status.available,
+        "proteinmpnn_contract_status": mpnn_plan.contract_status,
     }
 
     warnings = [
         "Dry-run mode: no external tool was invoked.",
         "Generated YAML/JSON configs are planning artefacts; adapt to your installed tool versions.",
+        "ProteinMPNN remains blocked until RFdiffusion output residue mappings are parsed.",
         "No protein backbone, sequence, structure, or wet-lab outcome is produced by this run.",
     ]
     if not rfd_plan.status.available:
@@ -300,7 +313,7 @@ def run_denovo(config: DenovoConfig) -> DenovoResult:
         )
 
     trace = {
-        "pipeline_version": "enzypilot-denovo-0.3.0",
+        "pipeline_version": f"enzypilot-denovo-{__version__}",
         "config": asdict(config),
         "motif_residues": motif_residues,
         "summary": summary,
