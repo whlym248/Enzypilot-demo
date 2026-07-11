@@ -38,17 +38,41 @@ def test_scaffold_length_range_rejects_zero_or_negative():
         ScaffoldLengthRange.from_string("0-100")
     with pytest.raises(ValueError):
         ScaffoldLengthRange.from_string("-10-50")
+    with pytest.raises(ValueError):
+        ScaffoldLengthRange.from_string("0")
 
 
 def test_build_contig_string_contains_each_motif_residue():
     contig = build_contig_string(_motif(), chain="A", flank_residues=20)
     for number in (160, 206, 237):
         assert f"A{number}-{number}" in contig
+    assert "/0 " not in contig
+    assert " " not in contig
 
 
 def test_build_contig_string_rejects_empty_motif():
     with pytest.raises(ValueError):
         build_contig_string([], chain="A")
+
+
+def test_build_contig_string_covers_requested_scaffold_range():
+    contig = build_contig_string(
+        _motif(),
+        chain="A",
+        flank_residues=20,
+        scaffold_length=ScaffoldLengthRange(120, 180),
+    )
+    assert "20-45" in contig
+
+
+def test_build_contig_string_rejects_impossible_minimum_length():
+    with pytest.raises(ValueError, match="shorter than the motif"):
+        build_contig_string(
+            _motif(),
+            chain="A",
+            flank_residues=20,
+            scaffold_length=ScaffoldLengthRange(50, 100),
+        )
 
 
 def test_build_rfdiffusion_config_shape():
@@ -62,12 +86,13 @@ def test_build_rfdiffusion_config_shape():
     )
     assert cfg["inference"]["input_pdb"] == "data/5xjh.pdb"
     assert cfg["inference"]["num_designs"] == 8
+    assert cfg["inference"]["ckpt_override_path"] == "models/ActiveSite_ckpt.pt"
     assert cfg["contigmap"]["length"] == "120-180"
     assert isinstance(cfg["contigmap"]["contigs"], list) and cfg["contigmap"]["contigs"]
     assert "_comment" in cfg, "config must mark itself as a planning artefact"
 
 
-def test_build_proteinmpnn_plan_fixed_positions_sorted():
+def test_build_proteinmpnn_plan_requires_generated_residue_mapping():
     plan = build_proteinmpnn_plan(
         backbone_input_dir="planned_backbones",
         motif_residues=parse_residue_list("HIS237,SER160,ASP206"),
@@ -75,9 +100,10 @@ def test_build_proteinmpnn_plan_fixed_positions_sorted():
         num_seq_per_backbone=4,
         objective="enzyme_scaffold",
     )
-    assert plan["fixed_positions"] == [160, 206, 237]
+    assert plan["stage"] == "blocked_on_rfdiffusion_residue_mapping"
+    assert [item["number"] for item in plan["source_motif"]] == [237, 160, 206]
     assert plan["num_seq_per_backbone"] == 4
-    assert plan["chain"] == "A"
+    assert "fixed_positions_jsonl_schema" in plan
     assert "_comment" in plan
 
 
@@ -121,4 +147,4 @@ def test_proteinmpnn_plan_json_serialisable(tmp_path):
         objective="enzyme_scaffold",
     )
     text = json.dumps(plan)
-    assert "fixed_positions" in text
+    assert "source_motif" in text

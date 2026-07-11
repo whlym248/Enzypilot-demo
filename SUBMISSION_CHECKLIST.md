@@ -17,8 +17,14 @@ python -m enzypilot doctor
 - invalid mutation and motif inputs leave no output directory.
 - the PETase catalytic triad never appears in candidate output.
 - Streamlit Mutation and De Novo demo buttons complete successfully.
+- changing a Streamlit input hides the previous mutation result.
 - Benchmark data contains DOI, numbering mapping, evidence grade, and
   exclusion reason for every record.
+- Benchmark exits non-zero when any target run fails and records
+  `complete=false`.
+- Predicted structures do not use pLDDT as an experimental rigidity signal.
+- De novo ProteinMPNN plans remain blocked until generated residue mappings
+  exist.
 - Combination mutations are not included as single-point labels.
 - README and limitations do not claim predictive or experimental success.
 

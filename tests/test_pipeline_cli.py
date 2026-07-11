@@ -57,6 +57,33 @@ def test_pipeline_general_objective_works(tmp_path):
     assert result.summary["objective"] == "general"
 
 
+def test_run_config_rejects_unknown_objective():
+    with pytest.raises(ValueError, match="objective must be one of"):
+        RunConfig(
+            pdb=str(DEMO_PDB),
+            active_site="SER160,ASP206,HIS237",
+            objective="thermostabilty",
+        )
+
+
+def test_baseline_pipeline_writes_report_with_missing_v2_features(tmp_path):
+    result = run_pipeline(
+        RunConfig(
+            pdb=str(DEMO_PDB),
+            active_site="SER160,ASP206,HIS237",
+            scoring_version="baseline",
+            dssp="off",
+            out_dir=str(tmp_path / "baseline"),
+        )
+    )
+    report = Path(result.paths["design_report"]).read_text(encoding="utf-8")
+    assert result.candidates
+    assert "Candidate Regions for Further Validation" in report
+    assert "Required Validation Plan" in report
+    assert "Only wet-lab evidence" in report
+    assert Path(result.paths["candidate_csv"]).exists()
+
+
 def test_pipeline_writes_limitations_with_honest_language(tmp_path):
     out_dir = tmp_path / "limit_run"
     config = RunConfig(

@@ -1,4 +1,4 @@
-"""Command-line interface for EnzyPilot 0.3."""
+"""Command-line interface for EnzyPilot."""
 
 from __future__ import annotations
 
@@ -73,6 +73,15 @@ def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
         "--dssp",
         choices=["auto", "off", "required"],
         default="auto",
+    )
+    run.add_argument(
+        "--structure-kind",
+        choices=["auto", "experimental", "predicted"],
+        default="auto",
+        help=(
+            "Interpret structure metadata automatically, as experimental "
+            "B-factors, or as predicted-structure confidence."
+        ),
     )
     run.add_argument(
         "--allow-interface-candidates",
@@ -173,6 +182,7 @@ def _run_command(args: argparse.Namespace) -> int:
                 scoring_version=args.scoring_version,
                 dssp=args.dssp,
                 allow_interface_candidates=args.allow_interface_candidates,
+                structure_kind=args.structure_kind,
             )
         )
         print(f"EnzyPilot run complete. Output directory: {result.out_dir}")
@@ -230,6 +240,13 @@ def _run_command(args: argparse.Namespace) -> int:
             "  PET-hydrolase macro recall@20: "
             f"{result.summary['pet_macro_recall_at_20']}"
         )
+        if result.summary["failed_runs"]:
+            print(
+                f"error: {result.summary['failed_runs']} benchmark run(s) failed; "
+                "inspect benchmark_results.csv for details.",
+                file=sys.stderr,
+            )
+            return 1
         return 0
 
     return 2

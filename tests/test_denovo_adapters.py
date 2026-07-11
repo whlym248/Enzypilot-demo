@@ -38,7 +38,7 @@ def test_rfdiffusion_adapter_plan_writes_yaml(tmp_path):
     assert "input_pdb" in text and "num_designs" in text
 
 
-def test_rfdiffusion_adapter_command_plan_includes_config(tmp_path):
+def test_rfdiffusion_adapter_command_plan_uses_hydra_overrides(tmp_path):
     plan = RFdiffusionAdapter().plan(
         motif_pdb_path=str(DEMO_PDB),
         motif_residues=_motif(),
@@ -50,8 +50,12 @@ def test_rfdiffusion_adapter_command_plan_includes_config(tmp_path):
         dry_run=True,
     )
     joined = " ".join(plan.command)
-    assert "rfdiffusion_config.yaml" in joined
+    assert "inference.input_pdb=" in joined
+    assert "inference.output_prefix=" in joined
     assert "num_designs=4" in joined
+    assert "--config-name=base" in joined
+    assert "contigmap.contigs=[" in joined
+    assert "inference.ckpt_override_path=models/ActiveSite_ckpt.pt" in joined
 
 
 def test_proteinmpnn_adapter_writes_json_and_marks_unexecuted(tmp_path):
@@ -66,8 +70,13 @@ def test_proteinmpnn_adapter_writes_json_and_marks_unexecuted(tmp_path):
     assert plan.executed is False
     assert Path(plan.config_path).exists()
     text = Path(plan.config_path).read_text(encoding="utf-8")
-    assert "fixed_positions" in text
+    assert "source_motif" in text
     assert "160" in text and "206" in text and "237" in text
+    assert plan.contract_status == "blocked_on_rfdiffusion_residue_mapping"
+    joined = " ".join(plan.command)
+    assert "--jsonl_path=" in joined
+    assert "--chain_id_jsonl=" in joined
+    assert "--fixed_positions_jsonl=" in joined
 
 
 def test_validation_adapter_writes_markdown(tmp_path):

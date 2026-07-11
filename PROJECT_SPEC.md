@@ -1,15 +1,20 @@
 # Project Specification: EnzyPilot
 
 > Historical note: this document defined the original PETase-only demo.
-> EnzyPilot 0.3 preserves its scientific guardrails while adding strict
-> residue validation, structure_v2 features, a benchmark, and a unified web
-> application. The current public behavior is documented in `README.md`.
+> EnzyPilot 0.4 preserves its scientific guardrails while adding strict
+> residue validation, structure-aware B-factor semantics, provenance,
+> layered benchmark metrics, executable-contract auditing, and a unified web
+> application. The current public behavior is documented in `README.md` and
+> the 0.4 audit is recorded in `AUDIT_0.4.md`.
 
 ## 1. Project Positioning
 
-**Project name:** EnzyPilot: Traceable Enzyme Redesign Planning Agent
+**Project name:** EnzyPilot: Traceable Enzyme Engineering Planning Workbench
 
-EnzyPilot is a local, lightweight AI-for-Science demo that helps plan enzyme redesign workflows in a transparent and auditable way. Its purpose is to organize user goals, structural inputs, protected residues, risk labels, candidate mutation regions, and cautious reports for human review.
+EnzyPilot is a local, lightweight computational-science workbench that helps
+plan enzyme redesign workflows in a transparent and auditable way. Its purpose
+is to organize user goals, structural inputs, protected residues, risk labels,
+candidate mutation regions, evidence, and cautious reports for human review.
 
 EnzyPilot is **not** a validated enzyme design platform.
 

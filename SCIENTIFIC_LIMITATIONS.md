@@ -2,7 +2,7 @@
 
 ## Positioning
 
-EnzyPilot 0.3 is a planning, structural-feature, and protocol-generation
+EnzyPilot 0.4 is a planning, structural-feature, and protocol-generation
 project. It is not a validated enzyme-design system, a trained protein model,
 or a substitute for experimental evidence.
 
@@ -24,7 +24,12 @@ experimental performance scale.
 - structure_v2 uses minimum heavy-atom distance, Shrake-Rupley SASA, contacts,
   B-factors, and optional DSSP. These are structural descriptors, not
   performance predictors.
-- B-factors depend on the experimental structure and refinement protocol.
+- Experimental B-factors depend on the structure and refinement protocol.
+- Predicted-structure pLDDT values stored in the PDB B-factor field indicate
+  coordinate confidence, not experimental flexibility. EnzyPilot records that
+  distinction and disables B-factor-derived rigidity for predicted inputs.
+- If automatic structure-type detection has no strong PDB marker, rigidity is
+  disabled unless the user makes an explicit override.
 - Relative SASA uses reference maximum areas and does not predict solubility.
 - Chain-interface detection is geometric; it does not prove the selected PDB
   assembly is biologically relevant.
@@ -48,10 +53,12 @@ The de novo workflow:
 - validates motif residues against the supplied PDB
 - writes RFdiffusion-style and ProteinMPNN-style planning files
 - detects optional executables on `PATH`
-- never executes an external design tool in version 0.3
+- never executes an external design tool in version 0.4
 
-Generated configuration syntax may require adaptation for a specific external
-tool release. No backbone, sequence, predicted structure, or successful design
+The RFdiffusion command is a release-sensitive template. The ProteinMPNN stage
+is explicitly blocked until each generated backbone's `.trb` residue mapping
+has been converted into parsed-backbone, chain-assignment, and fixed-position
+JSONL inputs. No backbone, sequence, predicted structure, or successful design
 is produced.
 
 ## Benchmark limitations
@@ -63,6 +70,11 @@ ranked near the top. It does not:
 - pool experimental effect sizes across papers
 - treat combination variants as single-point evidence
 - claim that position recovery demonstrates prospective predictive power
+
+Raw, safety-filtered, and eligible-only metrics answer different questions
+and must not be collapsed into one score. An empty eligible-label set yields
+an unavailable conditional metric, not zero. A benchmark with any failed
+target is incomplete and must not be interpreted as a negative result.
 
 The PET-hydrolase macro summary and the external lipase case are reported
 separately. Records with unresolved construct-to-PDB mapping remain visible

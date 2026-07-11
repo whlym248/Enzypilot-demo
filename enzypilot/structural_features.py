@@ -91,6 +91,7 @@ def compute_structure_features(
     chain_id: str,
     active_residues: list[ResolvedResidue],
     dssp_mode: str = "auto",
+    structure_kind: str = "experimental",
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Return residue-level structural features and provenance metadata."""
     model = first_model(structure)
@@ -138,6 +139,31 @@ def compute_structure_features(
         for residue in residues
     ]
     frame["bfactor_percentile"] = _percentile_ranks(frame["mean_bfactor"])
+    if structure_kind == "predicted":
+        frame["bfactor_semantics"] = "plddt_confidence"
+        frame["coordinate_confidence"] = (
+            frame["mean_bfactor"].astype(float) / 100.0
+        ).clip(0.0, 1.0)
+        rigidity_available = False
+        bfactor_note = (
+            "Predicted-structure confidence was found in the B-factor field; "
+            "rigidity scoring was disabled."
+        )
+    elif structure_kind == "experimental":
+        frame["bfactor_semantics"] = "experimental_bfactor"
+        frame["coordinate_confidence"] = float("nan")
+        rigidity_available = True
+        bfactor_note = (
+            "Experimental B-factor percentile was enabled as a coarse rigidity proxy."
+        )
+    else:
+        frame["bfactor_semantics"] = "unknown"
+        frame["coordinate_confidence"] = float("nan")
+        rigidity_available = False
+        bfactor_note = (
+            "Structure type was unknown; B-factor rigidity scoring was disabled."
+        )
+    frame["rigidity_available"] = rigidity_available
 
     ShrakeRupley().compute(structure, level="R")
     frame["sasa"] = [float(getattr(residue, "sasa", 0.0)) for residue in residues]
@@ -208,7 +234,11 @@ def compute_structure_features(
         "optional_features": {
             "dssp": bool(dssp),
         },
-        "notes": dssp_notes,
+        "disabled_scoring_features": (
+            [] if rigidity_available else ["rigidity"]
+        ),
+        "bfactor_semantics": str(frame["bfactor_semantics"].iloc[0]),
+        "notes": [*dssp_notes, bfactor_note],
     }
     if dssp:
         metadata["enabled_features"].extend(["dssp_secondary_structure", "dssp_rsa"])

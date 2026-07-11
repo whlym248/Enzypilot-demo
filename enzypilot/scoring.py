@@ -182,6 +182,8 @@ def add_structure_v2_scores(
     df["rigidity_score"] = (
         1.0 - df["bfactor_percentile"].astype(float)
     ).clip(0.0, 1.0)
+    if "rigidity" in disabled:
+        df["rigidity_score"] = float("nan")
     df["safety_score"] = df["residue_name"].str.upper().apply(
         lambda name: 0.0 if name in SPECIAL_STRUCTURAL else 1.0
     )
@@ -211,11 +213,12 @@ def strategy_label(row: pd.Series) -> str:
     secondary = str(row.get("secondary_structure", "") or "")
     relative_sasa = float(row.get("relative_sasa", 0.0) or 0.0)
     bfactor = float(row.get("bfactor_percentile", 0.0) or 0.0)
+    rigidity_available = bool(row.get("rigidity_available", True))
     residue_class = str(row.get("residue_class", "other"))
 
     if relative_sasa >= 0.45 and residue_class in {"charged", "polar"}:
         return "surface_charge_review"
-    if bfactor >= 0.70 or secondary in {"-", "S", "T"}:
+    if (rigidity_available and bfactor >= 0.70) or secondary in {"-", "S", "T"}:
         return "flexible_loop_review"
     if relative_sasa <= 0.20:
         return "core_packing_review"

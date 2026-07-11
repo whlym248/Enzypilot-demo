@@ -31,7 +31,9 @@ from src.pdb_analyzer import (
 )
 from src.utils import download_pdb
 
-from .objectives import get_profile
+from . import __version__
+from .objectives import PROFILES, get_profile
+from .provenance import STRUCTURE_KINDS, collect_run_provenance
 from .reports import build_limitations_text, build_run_summary
 from .residue_input import parse_residue_list
 from .scoring import (
@@ -62,6 +64,8 @@ CANDIDATE_COLUMNS = [
     "relative_sasa",
     "mean_bfactor",
     "bfactor_percentile",
+    "bfactor_semantics",
+    "coordinate_confidence",
     "rigidity_score",
     "secondary_structure",
     "dssp_rsa",
@@ -102,8 +106,15 @@ class RunConfig:
     allow_interface_candidates: bool = False
     interface_cutoff: float = 5.0
     hetero_warning_cutoff: float = 4.0
+    structure_kind: str = "auto"
 
     def __post_init__(self) -> None:
+        self.objective = self.objective.strip().lower()
+        if self.objective not in PROFILES:
+            raise ValueError(
+                f"objective must be one of {tuple(PROFILES)}, "
+                f"got {self.objective!r}"
+            )
         if self.max_candidates < 0:
             raise ValueError(
                 f"max_candidates must be >= 0, got {self.max_candidates}"
@@ -137,6 +148,11 @@ class RunConfig:
             raise ValueError("dssp must be one of: auto, off, required")
         if self.interface_cutoff < 0 or self.hetero_warning_cutoff < 0:
             raise ValueError("interface and hetero cutoffs must be non-negative")
+        if self.structure_kind not in STRUCTURE_KINDS:
+            raise ValueError(
+                f"structure_kind must be one of {STRUCTURE_KINDS}, "
+                f"got {self.structure_kind!r}"
+            )
 
 
 @dataclass
@@ -305,6 +321,10 @@ def _select_candidates(
                 "bfactor_percentile": _optional_float(
                     row.get("bfactor_percentile")
                 ),
+                "bfactor_semantics": str(row.get("bfactor_semantics", "unknown")),
+                "coordinate_confidence": _optional_float(
+                    row.get("coordinate_confidence")
+                ),
                 "rigidity_score": _optional_float(row.get("rigidity_score")),
                 "secondary_structure": str(
                     row.get("secondary_structure", "") or ""
@@ -384,7 +404,11 @@ def _format_candidates_markdown(candidates_df: pd.DataFrame) -> str:
         "candidate_score",
     ):
         if col in table.columns:
-            table[col] = table[col].map(lambda v: round(float(v), 3))
+            table[col] = table[col].map(
+                lambda value: ""
+                if value is None or pd.isna(value)
+                else round(float(value), 3)
+            )
 
     header = "| " + " | ".join(available) + " |"
     divider = "| " + " | ".join("---" for _ in available) + " |"
@@ -431,6 +455,7 @@ def _build_design_report(
         f"- Residues analysed: **{summary['n_residues_analysed']}**",
         f"- Candidate residues returned: **{summary['n_candidates']}**",
         f"- Scoring version: **{scoring_version}**",
+        f"- Structure kind: **{summary['structure_kind']}**",
         f"- Protect radius: {protect_radius:.1f} Å, caution radius: {caution_radius:.1f} Å",
         "",
         "## User Goal",
@@ -460,12 +485,23 @@ def _build_design_report(
         "- `relative_sasa` — Shrake-Rupley SASA divided by a residue reference maximum.",
         "- `cb_contact_count` — C-beta contacts within 10 Angstrom; glycine uses C-alpha.",
         "- `bfactor_percentile` — mean residue B-factor percentile within the selected chain.",
+        (
+            "- `bfactor_semantics` — whether the field is an experimental "
+            "B-factor, predicted confidence, or unknown."
+        ),
         "- `min_distance_to_other_chain` / `min_distance_to_hetero` — geometric risk context.",
         "- `safety_score` — 0 for GLY/PRO/CYS, otherwise 1.",
         "- `candidate_score` — weighted blend defined by the chosen objective.",
         "",
         "**Feature provenance**",
         *(f"- {item}" for item in feature_metadata.get("enabled_features", [])),
+        *(f"- Note: {item}" for item in feature_metadata.get("notes", [])),
+        (
+            "- Disabled scoring features: "
+            + ", ".join(feature_metadata.get("disabled_scoring_features", []))
+            if feature_metadata.get("disabled_scoring_features")
+            else "- Disabled scoring features: none"
+        ),
         "",
         "## Risk Levels",
         "",
@@ -474,6 +510,34 @@ def _build_design_report(
         "- **medium** — between protect and caution radius, marked for caution.",
         "- **interface** — near another protein chain, excluded by default.",
         "- **lower** — beyond caution radius, eligible as candidate region.",
+        "",
+        "## Required Validation Plan",
+        "",
+        (
+            "1. **Verify structural context.** Confirm the biological assembly, "
+            "numbering, active-site coverage, ligands, cofactors, interfaces, "
+            "and any additional residues that must remain protected."
+        ),
+        (
+            "2. **Choose substitutions independently.** Use conservation, "
+            "sequence-family evidence, or a validated sequence-design method; "
+            "EnzyPilot ranks positions and does not choose amino acids."
+        ),
+        (
+            "3. **Evaluate structure and stability.** Apply an appropriate "
+            "mutation-level method such as FoldX or Rosetta and inspect relaxed "
+            "or predicted structures for clashes and local disruption."
+        ),
+        (
+            "4. **Evaluate functional risk.** Check catalytic geometry, substrate "
+            "access, ligand interactions, and oligomeric context with methods "
+            "appropriate to the enzyme and question."
+        ),
+        (
+            "5. **Validate experimentally.** Measure expression, folding, "
+            "stability, kinetics, and relevant controls. Only wet-lab evidence "
+            "can support a performance claim."
+        ),
         "",
         "## Limitations",
         "",
@@ -490,6 +554,14 @@ def run_pipeline(config: RunConfig) -> RunResult:
         raise ValueError("No active-site residues parsed from --active-site input.")
 
     pdb_path, pdb_source = _resolve_pdb_input(config.pdb, config.data_dir)
+    provenance = collect_run_provenance(
+        pdb_path,
+        source_label=pdb_source,
+        structure_kind=config.structure_kind,
+    )
+    effective_structure_kind = provenance["input_structure"]["structure_kind"][
+        "effective"
+    ]
 
     profile = get_profile(config.objective)
     default_protect = (
@@ -531,11 +603,15 @@ def run_pipeline(config: RunConfig) -> RunResult:
             chain_id=config.chain,
             active_residues=resolved_active,
             dssp_mode=config.dssp,
+            structure_kind=effective_structure_kind,
         )
         feature_df = add_features(structure_df)
         feature_df = add_structure_v2_scores(
             feature_df,
             objective=config.objective,
+            disabled_features=set(
+                feature_metadata.get("disabled_scoring_features", [])
+            ),
         )
     else:
         residue_df = validated_frame.drop(columns=["_residue"])
@@ -603,6 +679,7 @@ def run_pipeline(config: RunConfig) -> RunResult:
         active_site_labels=[r["label"] for r in active_site_meta],
         n_residues_analysed=int(len(feature_df)),
         n_candidates=int(len(candidates_df)),
+        structure_kind=effective_structure_kind,
     )
 
     if config.out_dir:
@@ -629,10 +706,13 @@ def run_pipeline(config: RunConfig) -> RunResult:
         pdb_source=pdb_source,
         n_active_site=len(active_site_meta),
         scoring_version=config.scoring_version,
+        structure_kind=effective_structure_kind,
+        bfactor_semantics=str(feature_metadata.get("bfactor_semantics", "not_used")),
     )
 
     trace = {
-        "pipeline_version": "enzypilot-0.3.0",
+        "pipeline_version": f"enzypilot-{__version__}",
+        "provenance": provenance,
         "config": asdict(config),
         "parsed_goal": parsed_goal,
         "objective_profile": dict(profile),

@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 import plotly.express as px
 
+from . import __version__
 from .pipeline import RunConfig, run_pipeline
 from .scoring import SPECIAL_STRUCTURAL, add_structure_v2_scores
 
@@ -151,6 +152,78 @@ def ranking_metrics(
     return metrics
 
 
+def _ranked_positions(
+    rows: list[dict[str, Any]],
+    *,
+    eligible_only: bool,
+) -> list[int]:
+    """Return a deterministic score ranking before or after safety filters."""
+    frame = pd.DataFrame(rows)
+    if frame.empty:
+        return []
+    if eligible_only:
+        frame = frame[
+            frame["editable"].astype(bool)
+            & ~frame["residue_name"].str.upper().isin(SPECIAL_STRUCTURAL)
+        ]
+    ranked = frame.sort_values(
+        by=["candidate_score", "min_distance_to_active_site", "residue_number"],
+        ascending=[False, False, True],
+    )
+    return ranked["residue_number"].astype(int).tolist()
+
+
+def _eligible_labels(
+    labels: list[int],
+    rows: list[dict[str, Any]],
+) -> list[int]:
+    row_by_position = {int(row["residue_number"]): row for row in rows}
+    return [
+        position
+        for position in labels
+        if position in row_by_position
+        and bool(row_by_position[position]["editable"])
+        and str(row_by_position[position]["residue_name"]).upper()
+        not in SPECIAL_STRUCTURAL
+    ]
+
+
+def _prefixed_metrics(prefix: str, metrics: dict[str, Any]) -> dict[str, Any]:
+    names = (
+        "recall_at_5",
+        "recall_at_10",
+        "recall_at_20",
+        "mrr",
+        "mean_rank_percentile",
+    )
+    return {f"{prefix}{name}": metrics.get(name) for name in names}
+
+
+def _layered_metrics(
+    labels: list[int],
+    rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Separate scorer quality from the effect of conservative filters."""
+    raw_positions = _ranked_positions(rows, eligible_only=False)
+    filtered_positions = _ranked_positions(rows, eligible_only=True)
+    eligible_labels = _eligible_labels(labels, rows)
+
+    filtered = ranking_metrics(filtered_positions, labels, rows)
+    raw = ranking_metrics(raw_positions, labels, rows)
+    conditional = ranking_metrics(filtered_positions, eligible_labels, rows)
+    eligible_rate = len(eligible_labels) / len(labels) if labels else None
+    return {
+        **filtered,
+        **_prefixed_metrics("raw_", raw),
+        **_prefixed_metrics("conditional_", conditional),
+        "n_eligible_labels": len(eligible_labels),
+        "eligible_label_rate": eligible_rate,
+        "safety_conflict_rate": (
+            1.0 - eligible_rate if eligible_rate is not None else None
+        ),
+    }
+
+
 def _ablation_rows(
     target_id: str,
     labels: list[int],
@@ -167,12 +240,7 @@ def _ablation_rows(
             objective=objective,
             disabled_features={feature},
         )
-        eligible = rescored[
-            rescored["editable"].astype(bool)
-            & ~rescored["residue_name"].isin(SPECIAL_STRUCTURAL)
-        ].sort_values("candidate_score", ascending=False)
-        positions = eligible["residue_number"].astype(int).tolist()
-        metrics = ranking_metrics(positions, labels, all_rows)
+        metrics = _layered_metrics(labels, rescored.to_dict(orient="records"))
         output.append(
             {
                 "target_id": target_id,
@@ -181,6 +249,11 @@ def _ablation_rows(
             }
         )
     return output
+
+
+def _mean_or_none(values: pd.Series) -> float | None:
+    available = values.dropna()
+    return float(available.mean()) if not available.empty else None
 
 
 def _report_markdown(
@@ -199,7 +272,16 @@ def _report_markdown(
         "",
         f"- Targets attempted: {summary['targets_attempted']}",
         f"- Successful scoring runs: {summary['successful_runs']}",
+        f"- Failed scoring runs: {summary['failed_runs']}",
+        f"- Complete run: {summary['complete']}",
         f"- PET-hydrolase macro recall@20: {summary.get('pet_macro_recall_at_20')}",
+        f"- PET-hydrolase macro raw recall@20: {summary.get('pet_macro_raw_recall_at_20')}",
+        f"- PET-hydrolase macro conditional recall@20: {summary.get('pet_macro_conditional_recall_at_20')}",
+        (
+            "- PET targets contributing to conditional macro: "
+            f"{summary.get('pet_conditional_targets')} / "
+            f"{summary.get('pet_targets_scored')}"
+        ),
         "- The external RML case is reported separately and is not pooled.",
         "",
         "## Per-target results",
@@ -212,9 +294,12 @@ def _report_markdown(
             "group",
             "scoring_version",
             "n_labels",
+            "raw_recall_at_20",
             "recall_at_5",
             "recall_at_10",
             "recall_at_20",
+            "conditional_recall_at_20",
+            "safety_conflict_rate",
             "mrr",
             "protection_exclusion_rate",
             "status",
@@ -232,6 +317,8 @@ def _report_markdown(
             "- Only records marked `include_primary_metric=true` contribute labels.",
             "- Combination designs and unresolved numbering are retained with exclusion reasons.",
             "- Metrics from different enzymes are not interpreted as a common effect size.",
+            "- Raw metrics evaluate the scorer before safety filters.",
+            "- Conditional metrics evaluate only literature labels eligible under the configured safeguards.",
             "",
             "## Sources",
             "",
@@ -272,10 +359,7 @@ def run_benchmark(config: BenchmarkConfig) -> BenchmarkResult:
                         dssp=config.dssp,
                     )
                 )
-                positions = [
-                    int(item["residue_number"]) for item in result.candidates
-                ]
-                metrics = ranking_metrics(positions, labels, result.residues)
+                metrics = _layered_metrics(labels, result.residues)
                 row = {
                     "target_id": target["target_id"],
                     "enzyme": target["enzyme"],
@@ -316,6 +400,19 @@ def run_benchmark(config: BenchmarkConfig) -> BenchmarkResult:
                             "mrr",
                             "mean_rank_percentile",
                             "protection_exclusion_rate",
+                            "raw_recall_at_5",
+                            "raw_recall_at_10",
+                            "raw_recall_at_20",
+                            "raw_mrr",
+                            "raw_mean_rank_percentile",
+                            "conditional_recall_at_5",
+                            "conditional_recall_at_10",
+                            "conditional_recall_at_20",
+                            "conditional_mrr",
+                            "conditional_mean_rank_percentile",
+                            "n_eligible_labels",
+                            "eligible_label_rate",
+                            "safety_conflict_rate",
                         )
                     },
                 }
@@ -327,15 +424,25 @@ def run_benchmark(config: BenchmarkConfig) -> BenchmarkResult:
         & (results_frame["scoring_version"] == "structure_v2")
         & (results_frame["status"] == "ok")
     ]
-    macro = (
-        float(pet_v2["recall_at_20"].dropna().mean())
-        if not pet_v2.empty
-        else None
+    macro = _mean_or_none(pet_v2["recall_at_20"])
+    pet_raw_macro = _mean_or_none(pet_v2["raw_recall_at_20"])
+    pet_conditional_macro = _mean_or_none(
+        pet_v2["conditional_recall_at_20"]
     )
+    failed_runs = int((results_frame["status"] == "error").sum())
     summary = {
         "targets_attempted": len(manifest["targets"]),
+        "runs_attempted": len(rows),
         "successful_runs": int((results_frame["status"] != "error").sum()),
+        "failed_runs": failed_runs,
+        "complete": failed_runs == 0,
         "pet_macro_recall_at_20": macro,
+        "pet_macro_raw_recall_at_20": pet_raw_macro,
+        "pet_macro_conditional_recall_at_20": pet_conditional_macro,
+        "pet_targets_scored": int(len(pet_v2)),
+        "pet_conditional_targets": int(
+            pet_v2["conditional_recall_at_20"].notna().sum()
+        ),
         "external_lipase_pooled": False,
     }
 
@@ -350,7 +457,7 @@ def run_benchmark(config: BenchmarkConfig) -> BenchmarkResult:
     trace_path.write_text(
         json.dumps(
             {
-                "benchmark_version": "0.3.0",
+                "benchmark_version": __version__,
                 "config": asdict(config),
                 "manifest": manifest,
                 "summary": summary,

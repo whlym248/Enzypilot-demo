@@ -1,6 +1,6 @@
 # Future Research
 
-EnzyPilot 0.3 now has strict structure validation, structure_v2 descriptors,
+EnzyPilot 0.4 now has strict structure validation, structure_v2 descriptors,
 a dry-run de novo workflow, and a small literature position-recovery
 benchmark. The reference benchmark does not recover a reported beneficial
 position in the top 20, so future work should focus on calibrated evidence
@@ -8,17 +8,18 @@ rather than adding more hand-written weights.
 
 ## Next research stages
 
-1. Expand the literature panel with construct-level numbering audits and
-   explicit assay metadata.
-2. Add conservation and coevolution features from reproducible MSA pipelines.
-3. Compare fixed heuristics with frozen protein-language-model embeddings.
-4. Train only after defining leakage-safe family splits and an appropriate
-   negative-label policy.
-5. Add prospective computational validation with FoldX/Rosetta and motif RMSD
-   gates.
-6. Wire real external-tool execution only behind version checks, timeouts,
-   logs, and an explicit `--execute` opt-in.
-7. Pursue wet-lab collaboration only after retrospective metrics justify a
+1. Expand the literature panel with construct-level numbering audits, assay
+   metadata, and enough eligible labels to make conditional metrics stable.
+2. Add explicit biological-assembly selection and ligand relevance controls.
+3. Add conservation and coevolution features from reproducible MSA pipelines.
+4. Compare fixed heuristics with frozen protein-language-model and inverse
+   folding baselines under leakage-safe family splits.
+5. Add mutation-level choices only after calibrated FoldX/Rosetta or learned
+   delta-delta-G evidence can be evaluated prospectively.
+6. Implement RFdiffusion `.trb` mapping before enabling ProteinMPNN commands.
+7. Wire external execution only behind pinned versions, preflight validation,
+   timeouts, logs, resource limits, and explicit opt-in.
+8. Pursue wet-lab collaboration only after retrospective metrics justify a
    small candidate set.
 
 ## Explicit non-goals

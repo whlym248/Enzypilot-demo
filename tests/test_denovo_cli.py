@@ -142,6 +142,16 @@ def test_denovo_rejects_unknown_objective(tmp_path):
         )
 
 
+def test_denovo_rejects_execute_mode(tmp_path):
+    with pytest.raises(ValueError, match="dry_run must remain true"):
+        DenovoConfig(
+            motif_pdb=str(DEMO_PDB),
+            motif_residues="SER160",
+            dry_run=False,
+            out_dir=str(tmp_path / "x"),
+        )
+
+
 def test_denovo_rejects_empty_motif_residues(tmp_path):
     out_dir = tmp_path / "empty_motif"
     with pytest.raises(ValueError):

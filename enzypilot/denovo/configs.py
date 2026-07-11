@@ -11,6 +11,7 @@ Outputs are intentionally minimal and human-readable.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import ceil
 from typing import Any
 
 from ..residue_input import residue_numbers
@@ -28,6 +29,10 @@ class ScaffoldLengthRange:
     def from_string(cls, text: str) -> "ScaffoldLengthRange":
         if "-" not in text:
             n = int(text)
+            if n <= 0:
+                raise ValueError(
+                    f"scaffold length must be positive, got {text!r}"
+                )
             return cls(minimum=n, maximum=n)
         lo, hi = text.split("-", 1)
         lo_i, hi_i = int(lo.strip()), int(hi.strip())
@@ -42,28 +47,55 @@ def build_contig_string(
     motif_residues: list[dict[str, object]],
     chain: str,
     flank_residues: int = 20,
+    scaffold_length: ScaffoldLengthRange | None = None,
 ) -> str:
     """Build an RFdiffusion-style contig descriptor for the motif.
 
     Example output (chain A, motif 160,206,237, flank 20):
-        '20/A160-160/0 20/A206-206/0 20/A237-237/0 20-40'
+        '20-40/A160-160/20-40/A206-206/20-40/A237-237/20-40'
 
-    The flank format mirrors how motif scaffolding is typically requested:
-    fixed motif residues separated by flexible linkers of `flank_residues`
-    plus a trailing variable region. We deliberately keep the format simple
-    and document it as "RFdiffusion-style" because real RFdiffusion
-    contig syntax has evolved; users must adapt the string to whichever
-    RFdiffusion build they have installed.
+    Motif residues remain on one generated chain. RFdiffusion's ``/0 `` chain
+    break syntax is deliberately absent.
     """
     if not motif_residues:
         raise ValueError("motif_residues is empty; cannot build contig.")
+    if flank_residues <= 0:
+        raise ValueError("flank_residues must be > 0 for motif scaffolding")
+    if any(str(item.get("insertion_code") or "") for item in motif_residues):
+        raise ValueError(
+            "RFdiffusion planning does not yet support PDB insertion codes."
+        )
 
-    numbers = residue_numbers(motif_residues)
-    parts: list[str] = []
+    numbers = sorted(set(residue_numbers(motif_residues)))
+    ranges: list[tuple[int, int]] = []
     for number in numbers:
-        parts.append(f"{flank_residues}/{chain}{number}-{number}/0")
-    parts.append(f"{flank_residues}-{flank_residues * 2}")
-    return " ".join(parts)
+        if ranges and number == ranges[-1][1] + 1:
+            ranges[-1] = (ranges[-1][0], number)
+        else:
+            ranges.append((number, number))
+
+    motif_length = sum(end - start + 1 for start, end in ranges)
+    flexible_segments = len(ranges) + 1
+    minimum = flexible_segments * flank_residues + motif_length
+    if scaffold_length and scaffold_length.minimum < minimum:
+        raise ValueError(
+            "scaffold minimum is shorter than the motif plus required flanks "
+            f"({minimum} residues); adjust --scaffold-length or "
+            "--flank-residues"
+        )
+
+    flexible_maximum = flank_residues * 2
+    if scaffold_length:
+        required_maximum = ceil(
+            (scaffold_length.maximum - motif_length) / flexible_segments
+        )
+        flexible_maximum = max(flexible_maximum, required_maximum)
+
+    flexible = f"{flank_residues}-{flexible_maximum}"
+    parts = [flexible]
+    for start, end in ranges:
+        parts.extend([f"{chain}{start}-{end}", flexible])
+    return "/".join(parts)
 
 
 def build_rfdiffusion_config(
@@ -74,37 +106,35 @@ def build_rfdiffusion_config(
     num_designs: int,
     objective: str,
     flank_residues: int = 20,
+    output_prefix: str = "design",
 ) -> dict[str, Any]:
     """Build a config dict mirroring RFdiffusion-style YAML inputs."""
+    inference: dict[str, Any] = {
+        "input_pdb": motif_pdb_path,
+        "output_prefix": output_prefix,
+        "num_designs": int(num_designs),
+    }
+    if len(set(residue_numbers(motif_residues))) <= 4:
+        inference["ckpt_override_path"] = "models/ActiveSite_ckpt.pt"
+
     return {
         "_comment": (
-            "Heuristic RFdiffusion-style config produced by EnzyPilot-DeNovo. "
-            "Adapt syntax to your local RFdiffusion build. This file has NOT "
-            "been executed; see denovo_protocol.md for the planned command."
+            "RFdiffusion motif-scaffolding overrides produced by EnzyPilot. "
+            "Pin and verify an upstream RFdiffusion release before execution."
         ),
-        "inference": {
-            "input_pdb": motif_pdb_path,
-            "output_prefix": "design",
-            "num_designs": int(num_designs),
-        },
+        "inference": inference,
         "contigmap": {
-            "contigs": [build_contig_string(motif_residues, chain, flank_residues)],
+            "contigs": [
+                build_contig_string(
+                    motif_residues,
+                    chain,
+                    flank_residues,
+                    scaffold_length,
+                )
+            ],
             "length": scaffold_length.as_string(),
         },
-        "potentials": {
-            "objective": objective,
-            "notes": [
-                "Objective string is informational; map it to RFdiffusion "
-                "potentials supported by your install.",
-            ],
-        },
-        "diffuser": {
-            "T": 50,
-        },
-        "denoiser": {
-            "noise_scale_ca": 1.0,
-            "noise_scale_frame": 1.0,
-        },
+        "enzypilot": {"objective": objective, "objective_is_informational": True},
     }
 
 
@@ -118,28 +148,42 @@ def build_proteinmpnn_plan(
 ) -> dict[str, Any]:
     """Build a ProteinMPNN-style JSON plan.
 
-    The plan fixes the motif residues so downstream sequence design must
-    preserve them.
+    The plan records the source motif and the mapping artefacts required to
+    fix its generated-backbone positions during downstream sequence design.
     """
     if temperature <= 0 or temperature > 1.0:
         raise ValueError(f"temperature must be in (0, 1], got {temperature}")
 
-    fixed_positions = sorted({int(r["number"]) for r in motif_residues})
     return {
+        "schema_version": "0.4.0",
         "_comment": (
-            "Heuristic ProteinMPNN-style plan produced by EnzyPilot-DeNovo. "
-            "This file has NOT been executed; it is a reproducible plan."
+            "Post-RFdiffusion ProteinMPNN plan. It is intentionally blocked "
+            "until generated-backbone residue mappings are available."
         ),
+        "stage": "blocked_on_rfdiffusion_residue_mapping",
         "backbone_input_dir": backbone_input_dir,
-        "chain": chain,
+        "source_motif": [
+            {
+                "chain": chain,
+                "name": item.get("name"),
+                "number": int(item["number"]),
+                "insertion_code": str(item.get("insertion_code") or ""),
+            }
+            for item in motif_residues
+        ],
         "num_seq_per_backbone": int(num_seq_per_backbone),
         "sampling_temperature": float(temperature),
-        "fixed_positions": fixed_positions,
         "objective": objective,
-        "notes": [
-            "fixed_positions lists 1-indexed residue numbers from the motif PDB.",
-            "Verify that your ProteinMPNN build uses the same residue numbering convention.",
+        "required_steps": [
+            "Read each RFdiffusion .trb mapping file.",
+            "Map source motif ResidueKeys to generated backbone chain indices.",
+            "Parse generated PDBs with parse_multiple_chains.py.",
+            "Create chain assignment and fixed-position JSONL dictionaries.",
+            "Run protein_mpnn_run.py only after every motif residue is mapped.",
         ],
+        "fixed_positions_jsonl_schema": {
+            "<backbone_name>": {"<generated_chain>": ["<mapped_sequence_index>"]}
+        },
     }
 
 
